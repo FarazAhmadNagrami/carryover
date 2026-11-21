@@ -148,7 +148,6 @@ export function GraphPage({ refreshKey, onGoImport }: { refreshKey: number; onGo
           onNodeClick={(_, n) => n.data.g.conversationId !== undefined && setOpenId(n.data.g.conversationId)}
           fitView
           minZoom={0.05}
-          proOptions={{ hideAttribution: true }}
         >
           <Background gap={24} />
           <Controls showInteractive={false} />
