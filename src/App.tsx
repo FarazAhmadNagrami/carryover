@@ -1,51 +1,61 @@
+import { Network, Scale, Upload } from "lucide-react";
 import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
-import "./App.css";
+import { cn } from "@/lib/utils";
+import { isTauri } from "@/lib/api";
+import { ComparePage } from "./features/compare/ComparePage";
+import { GraphPage } from "./features/graph/GraphPage";
+import { ImportPage } from "./features/import/ImportPage";
+import { useProviders } from "./features/providers/useProviders";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+const TABS = [
+  { id: "compare", label: "Compare", icon: Scale },
+  { id: "graph", label: "Memory graph", icon: Network },
+  { id: "import", label: "Import", icon: Upload },
+] as const;
+type Tab = (typeof TABS)[number]["id"];
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
+export default function App() {
+  const [tab, setTab] = useState<Tab>("compare");
+  const [dataVersion, setDataVersion] = useState(0);
+  const { providers, loading, error, refresh } = useProviders();
+
+  if (!isTauri()) {
+    return (
+      <p className="p-6 text-sm">
+        Carryover runs as a desktop app. Start it with <code>pnpm tauri dev</code>.
+      </p>
+    );
   }
 
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+    <div className="flex h-full flex-col">
+      <header className="flex items-center gap-6 border-b border-border px-6 py-3">
+        <h1 className="text-lg font-semibold tracking-tight">Carryover</h1>
+        <nav className="flex gap-1" aria-label="Main">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              onClick={() => setTab(id)}
+              aria-current={tab === id ? "page" : undefined}
+              className={cn(
+                "flex items-center gap-2 rounded-md px-3 py-1.5 text-sm",
+                tab === id ? "bg-accent font-medium" : "text-muted-foreground hover:bg-accent",
+              )}
+            >
+              <Icon className="h-4 w-4" /> {label}
+            </button>
+          ))}
+        </nav>
+        <span className="ml-auto text-xs text-muted-foreground">All data stays on this computer.</span>
+      </header>
+      {error && <p className="bg-red-500/10 px-6 py-2 text-sm text-destructive">Model detection failed: {error}</p>}
+      <main className="min-h-0 flex-1 overflow-auto">
+        {tab === "compare" && (
+          <ComparePage providers={providers} providersLoading={loading} onRefreshProviders={refresh} />
+        )}
+        {tab === "graph" && <GraphPage refreshKey={dataVersion} onGoImport={() => setTab("import")} />}
+        {tab === "import" && <ImportPage onImported={() => setDataVersion((v) => v + 1)} />}
+      </main>
+    </div>
   );
 }
-
-export default App;
