@@ -1,8 +1,8 @@
 [package]
 name = "carryover"
 version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+description = "Local-first cross-AI memory and comparison app"
+authors = ["FarazAhmadNagrami"]
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -19,9 +19,14 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { version = "1.54.1", features = ["process", "io-util", "time", "sync", "macros", "rt-multi-thread", "net"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream", "rustls"] }
+which = "8.0.6"
+thiserror = "2.0.21"
+futures-util = "0.3.34"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -31,3 +36,6 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
