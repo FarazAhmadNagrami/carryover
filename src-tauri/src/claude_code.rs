@@ -73,7 +73,77 @@ pub fn read_session(root: &Path, path: &str) -> AppResult<String> {
         return Err(AppError::Invalid("not a Claude Code session file".into()));
     }
     let bytes = std::fs::read(&target)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(slim_session(&String::from_utf8_lossy(&bytes)))
+}
+
+/// Shrink a session to the records the TypeScript importer actually uses
+/// before it crosses IPC. Real sessions are mostly tool output (tens of MB);
+/// this keeps titles plus user/assistant text blocks and drops the rest.
+/// Parsing rules stay in `core/importers/claudeCode.ts`; this only removes
+/// data that parser would discard anyway.
+pub fn slim_session(jsonl: &str) -> String {
+    use serde_json::{Map, Value, json};
+
+    let mut out = String::new();
+    for line in jsonl.lines() {
+        let Ok(Value::Object(rec)) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let kind = rec.get("type").and_then(Value::as_str).unwrap_or("");
+        let slim = match kind {
+            "ai-title" | "custom-title" => Value::Object(rec),
+            "user" | "assistant" => {
+                if rec.get("isSidechain") == Some(&Value::Bool(true)) {
+                    continue;
+                }
+                let Some(msg) = rec.get("message").and_then(Value::as_object) else {
+                    continue;
+                };
+                let content = match msg.get("content") {
+                    Some(Value::String(s)) => Value::String(s.clone()),
+                    Some(Value::Array(blocks)) => {
+                        let text: Vec<Value> = blocks
+                            .iter()
+                            .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+                            .cloned()
+                            .collect();
+                        if text.is_empty() {
+                            continue;
+                        }
+                        Value::Array(text)
+                    }
+                    _ => continue,
+                };
+                let mut m = Map::new();
+                m.insert(
+                    "role".into(),
+                    msg.get("role").cloned().unwrap_or(Value::Null),
+                );
+                if let Some(model) = msg.get("model") {
+                    m.insert("model".into(), model.clone());
+                }
+                m.insert("content".into(), content);
+                let mut r = Map::new();
+                for key in ["type", "sessionId", "timestamp", "cwd", "isMeta"] {
+                    if let Some(v) = rec.get(key) {
+                        r.insert(key.into(), v.clone());
+                    }
+                }
+                r.insert("message".into(), Value::Object(m));
+                Value::Object(r)
+            }
+            // keep the session id even if no message carries one
+            _ => match rec.get("sessionId") {
+                Some(id) if !out.contains("\"sessionId\"") => {
+                    json!({ "type": "meta", "sessionId": id })
+                }
+                _ => continue,
+            },
+        };
+        out.push_str(&slim.to_string());
+        out.push('\n');
+    }
+    out
 }
 
 #[cfg(test)]
@@ -81,11 +151,14 @@ mod tests {
     use super::*;
     use std::fs;
 
+    const SESSION: &str =
+        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n";
+
     fn setup() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("projects");
         fs::create_dir_all(root.join("C--dev-a/sess-1/subagents")).unwrap();
-        fs::write(root.join("C--dev-a/sess-1.jsonl"), "{}\n").unwrap();
+        fs::write(root.join("C--dev-a/sess-1.jsonl"), SESSION).unwrap();
         fs::write(root.join("C--dev-a/notes.txt"), "x").unwrap();
         fs::write(root.join("C--dev-a/sess-1/subagents/agent.jsonl"), "{}").unwrap();
         fs::write(dir.path().join("secret.jsonl"), "private").unwrap();
@@ -98,7 +171,7 @@ mod tests {
         let files = list_session_files(&root).unwrap();
         assert_eq!(files.len(), 1);
         assert!(files[0].path.ends_with("sess-1.jsonl"));
-        assert_eq!(files[0].size, 3);
+        assert_eq!(files[0].size, SESSION.len() as u64);
     }
 
     #[test]
@@ -114,7 +187,42 @@ mod tests {
     fn reads_files_inside_the_root() {
         let (_d, root) = setup();
         let p = root.join("C--dev-a/sess-1.jsonl");
-        assert_eq!(read_session(&root, p.to_str().unwrap()).unwrap(), "{}\n");
+        let out = read_session(&root, p.to_str().unwrap()).unwrap();
+        let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(
+            v,
+            serde_json::from_str::<serde_json::Value>(SESSION.trim()).unwrap()
+        );
+    }
+
+    #[test]
+    fn slimming_keeps_chat_text_and_drops_tool_noise() {
+        let big = "x".repeat(10_000);
+        let input = [
+            r#"{"type":"queue-operation","sessionId":"s1","content":"q"}"#.to_string(),
+            r#"{"type":"user","sessionId":"s1","timestamp":"t1","cwd":"C:/d","message":{"role":"user","content":"hi"},"permissionMode":"x"}"#.into(),
+            format!(r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","content":"{big}"}}]}},"toolUseResult":"{big}"}}"#),
+            r#"{"type":"assistant","message":{"role":"assistant","model":"m","content":[{"type":"thinking","thinking":"secret"},{"type":"text","text":"hello"}],"usage":{}}}"#.into(),
+            r#"{"type":"assistant","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"sub"}]}}"#.into(),
+            r#"{"type":"ai-title","aiTitle":"T","sessionId":"s1"}"#.into(),
+            "not json".into(),
+        ]
+        .join("\n");
+
+        let out = slim_session(&input);
+        let lines: Vec<serde_json::Value> = out
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 4, "{out}");
+        assert_eq!(lines[0]["sessionId"], "s1");
+        assert_eq!(lines[1]["message"]["content"], "hi");
+        assert_eq!(lines[1]["cwd"], "C:/d");
+        assert!(lines[1].get("permissionMode").is_none());
+        assert_eq!(lines[2]["message"]["content"][0]["text"], "hello");
+        assert_eq!(lines[2]["message"]["model"], "m");
+        assert_eq!(lines[3]["aiTitle"], "T");
+        assert!(!out.contains("secret") && !out.contains(&big) && !out.contains("sub"));
     }
 
     #[test]
