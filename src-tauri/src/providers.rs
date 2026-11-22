@@ -19,7 +19,9 @@ pub const OLLAMA_URL: &str = "http://127.0.0.1:11434";
 pub enum ProviderKind {
     ClaudeCli,
     CodexCli,
+    GeminiCli,
     Ollama,
+    OpenaiCompat,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -39,16 +41,21 @@ pub struct DetectedProvider {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     pub status: ProviderStatus,
 }
 
-/// A parsed provider id: "claude-cli", "codex-cli" or "ollama:<model>".
+/// A parsed provider id: "claude-cli", "codex-cli", "gemini-cli",
+/// "ollama:<model>" or "endpoint:<slug>".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderRef {
     Claude,
     Codex,
+    Gemini,
     Ollama { model: String },
+    Endpoint { id: String },
 }
 
 impl ProviderRef {
@@ -56,12 +63,27 @@ impl ProviderRef {
         match id {
             "claude-cli" => Ok(Self::Claude),
             "codex-cli" => Ok(Self::Codex),
-            _ => match id.strip_prefix("ollama:") {
-                Some(model) if is_valid_model_name(model) => Ok(Self::Ollama {
-                    model: model.into(),
-                }),
-                _ => Err(AppError::Invalid(format!("unknown provider '{id}'"))),
-            },
+            "gemini-cli" => Ok(Self::Gemini),
+            _ => {
+                if let Some(model) = id
+                    .strip_prefix("ollama:")
+                    .filter(|m| is_valid_model_name(m))
+                {
+                    return Ok(Self::Ollama {
+                        model: model.into(),
+                    });
+                }
+                let slug_ok = |s: &str| {
+                    !s.is_empty()
+                        && s.len() <= 50
+                        && s.chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                };
+                match id.strip_prefix("endpoint:") {
+                    Some(slug) if slug_ok(slug) => Ok(Self::Endpoint { id: id.into() }),
+                    _ => Err(AppError::Invalid(format!("unknown provider '{id}'"))),
+                }
+            }
         }
     }
 }
@@ -73,6 +95,9 @@ pub fn is_valid_model_name(name: &str) -> bool {
         && name.len() <= 80
         && chars.all(|c| c.is_ascii_alphanumeric() || "._:-/".contains(c))
 }
+
+/// Builds the fixed command line for a CLI provider.
+pub type SpecBuilder = fn(PathBuf, Option<&str>, &Path) -> CommandSpec;
 
 /// Claude Code in print mode with every tool disabled, no MCP servers, and no
 /// session file written (so our own calls never show up in the import list).
@@ -117,6 +142,17 @@ pub fn codex_spec(program: PathBuf, model: Option<&str>, cwd: &Path) -> CommandS
     CommandSpec::new(program, args, cwd)
 }
 
+/// Gemini CLI in non-interactive mode: the prompt arrives on stdin, so it
+/// answers once and exits. Non-interactive runs never auto-approve tools that
+/// write files or run commands, and the working folder is empty.
+pub fn gemini_spec(program: PathBuf, model: Option<&str>, cwd: &Path) -> CommandSpec {
+    let mut args: Vec<String> = Vec::new();
+    if let Some(m) = model {
+        args.extend(["-m".into(), m.into()]);
+    }
+    CommandSpec::new(program, args, cwd)
+}
+
 pub fn find_program(name: &str) -> Option<PathBuf> {
     which::which(name).ok()
 }
@@ -141,6 +177,7 @@ pub async fn detect_claude(cwd: &Path) -> DetectedProvider {
         id: "claude-cli".into(),
         kind: ProviderKind::ClaudeCli,
         model: None,
+        name: None,
         version: None,
         status: ProviderStatus::Missing,
     };
@@ -177,6 +214,7 @@ pub async fn detect_codex(cwd: &Path) -> DetectedProvider {
         id: "codex-cli".into(),
         kind: ProviderKind::CodexCli,
         model: None,
+        name: None,
         version: None,
         status: ProviderStatus::Missing,
     };
@@ -206,6 +244,37 @@ pub async fn detect_codex(cwd: &Path) -> DetectedProvider {
     d
 }
 
+/// Gemini has no auth-status command, so an installed CLI counts as ready;
+/// a missing sign-in surfaces as a clear error on the first run.
+pub async fn detect_gemini(cwd: &Path) -> DetectedProvider {
+    let mut d = DetectedProvider {
+        id: "gemini-cli".into(),
+        kind: ProviderKind::GeminiCli,
+        model: None,
+        name: None,
+        version: None,
+        status: ProviderStatus::Missing,
+    };
+    let Some(program) = find_program("gemini") else {
+        return d;
+    };
+    let version = run_capture(
+        &CommandSpec::new(program, vec!["--version".into()], cwd),
+        PROBE_TIMEOUT,
+    )
+    .await;
+    d.status = match version {
+        Ok(o) => {
+            d.version = first_line(&o.stdout);
+            ProviderStatus::Ready
+        }
+        Err(e) => ProviderStatus::Error {
+            message: e.to_string(),
+        },
+    };
+    d
+}
+
 #[derive(Deserialize)]
 struct OllamaTags {
     models: Vec<OllamaModel>,
@@ -222,6 +291,7 @@ pub async fn detect_ollama(http: &reqwest::Client) -> Vec<DetectedProvider> {
         id: "ollama".into(),
         kind: ProviderKind::Ollama,
         model: None,
+        name: None,
         version: None,
         status,
     };
@@ -243,6 +313,7 @@ pub async fn detect_ollama(http: &reqwest::Client) -> Vec<DetectedProvider> {
                 id: format!("ollama:{}", m.name),
                 kind: ProviderKind::Ollama,
                 model: Some(m.name),
+                name: None,
                 version: None,
                 status: ProviderStatus::Ready,
             })
@@ -273,6 +344,18 @@ mod tests {
                 model: "llama3.2:8b".into()
             }
         );
+        assert_eq!(
+            ProviderRef::parse("gemini-cli").unwrap(),
+            ProviderRef::Gemini
+        );
+        assert_eq!(
+            ProviderRef::parse("endpoint:lm-studio").unwrap(),
+            ProviderRef::Endpoint {
+                id: "endpoint:lm-studio".into()
+            }
+        );
+        assert!(ProviderRef::parse("endpoint:").is_err());
+        assert!(ProviderRef::parse("endpoint:../x").is_err());
         assert!(ProviderRef::parse("bash").is_err());
         assert!(ProviderRef::parse("ollama:").is_err());
         assert!(ProviderRef::parse("ollama:x&calc").is_err());
@@ -319,6 +402,24 @@ mod tests {
         assert!(spec.args.contains(&"--ignore-user-config".to_string()));
         assert_eq!(spec.args.last().unwrap(), "-");
         assert!(!spec.args.join(" ").contains("dangerously"));
+    }
+
+    #[test]
+    fn gemini_takes_the_prompt_on_stdin_and_never_auto_approves() {
+        let spec = gemini_spec("gemini".into(), None, Path::new("/tmp/x"));
+        assert!(spec.args.is_empty());
+        let spec = gemini_spec(
+            "gemini".into(),
+            Some("gemini-2.5-flash"),
+            Path::new("/tmp/x"),
+        );
+        assert_eq!(spec.args, ["-m", "gemini-2.5-flash"]);
+        assert!(
+            !spec
+                .args
+                .iter()
+                .any(|a| a.contains("yolo") || a.contains("approval"))
+        );
     }
 
     #[test]

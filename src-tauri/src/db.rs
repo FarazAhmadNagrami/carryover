@@ -78,7 +78,38 @@ const MIGRATIONS: &[&str] = &[
         created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
     "#,
+    // v2: Codex sessions as a source (SQLite can't alter a CHECK, so rebuild
+    // the table) and a key/value settings table.
+    r#"
+    CREATE TABLE conversations_new (
+        id            INTEGER PRIMARY KEY,
+        source        TEXT NOT NULL CHECK (source IN ('claude', 'chatgpt', 'claude-code', 'codex')),
+        external_id   TEXT NOT NULL,
+        title         TEXT NOT NULL,
+        project       TEXT,
+        model         TEXT,
+        created_at    TEXT NOT NULL,
+        updated_at    TEXT NOT NULL,
+        message_count INTEGER NOT NULL DEFAULT 0,
+        imported_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        UNIQUE (source, external_id)
+    );
+    INSERT INTO conversations_new SELECT * FROM conversations;
+    DROP TABLE conversations;
+    ALTER TABLE conversations_new RENAME TO conversations;
+    CREATE INDEX conversations_updated ON conversations (updated_at DESC);
+
+    CREATE TABLE settings (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    "#,
 ];
+
+pub const SOURCES: [&str; 4] = ["claude", "chatgpt", "claude-code", "codex"];
+
+/// Settings the UI may read and write. Anything else is rejected.
+pub const SETTING_KEYS: [&str; 2] = ["consent", "endpoints"];
 
 // ------------------------------------------------------------------ DTOs
 // Field names match core/types.ts via camelCase.
@@ -176,13 +207,64 @@ impl Db {
                 MIGRATIONS.len()
             )));
         }
-        for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
-            let tx = self.conn.transaction()?;
-            tx.execute_batch(sql)?;
-            tx.pragma_update(None, "user_version", (i + 1) as i64)?;
-            tx.commit()?;
+        if current == MIGRATIONS.len() {
+            return Ok(());
         }
+        // Table rebuilds must not cascade-delete child rows, and this pragma
+        // only takes effect outside a transaction (SQLite's documented recipe).
+        self.conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+        let result = (|| -> AppResult<()> {
+            for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
+                let tx = self.conn.transaction()?;
+                tx.execute_batch(sql)?;
+                let broken: i64 =
+                    tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                        r.get(0)
+                    })?;
+                if broken > 0 {
+                    return Err(AppError::Invalid(format!(
+                        "migration v{} broke {broken} references",
+                        i + 1
+                    )));
+                }
+                tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+                tx.commit()?;
+            }
+            Ok(())
+        })();
+        self.conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        result
+    }
+
+    pub fn get_setting(&self, key: &str) -> AppResult<Option<String>> {
+        Self::check_setting_key(key)?;
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> AppResult<()> {
+        Self::check_setting_key(key)?;
+        if value.len() > 100_000 {
+            return Err(AppError::Invalid("setting value too large".into()));
+        }
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
         Ok(())
+    }
+
+    fn check_setting_key(key: &str) -> AppResult<()> {
+        if SETTING_KEYS.contains(&key) {
+            Ok(())
+        } else {
+            Err(AppError::Invalid(format!("unknown setting '{key}'")))
+        }
     }
 
     /// Insert new conversations and refresh changed ones. Re-importing the same
@@ -192,7 +274,7 @@ impl Db {
         let mut stats = UpsertStats::default();
         let tx = self.conn.transaction()?;
         for c in convs {
-            if !matches!(c.source.as_str(), "claude" | "chatgpt" | "claude-code") {
+            if !SOURCES.contains(&c.source.as_str()) {
                 return Err(AppError::Invalid(format!("unknown source '{}'", c.source)));
             }
             let existing: Option<(i64, String, i64)> = tx
@@ -412,6 +494,50 @@ mod tests {
         }
         let db = Db::open(&path).unwrap();
         assert_eq!(db.list_conversations().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn upgrading_v1_to_v2_keeps_conversations_and_messages() {
+        // Build a real v1 database with data, as an existing install would have.
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute_batch(
+            "INSERT INTO conversations (id, source, external_id, title, created_at, updated_at, message_count)
+             VALUES (1, 'claude-code', 's1', 't', 'a', 'b', 2);
+             INSERT INTO messages (conversation_id, idx, role, content) VALUES (1, 0, 'user', 'hi'), (1, 1, 'assistant', 'yo');",
+        )
+        .unwrap();
+
+        let mut db = Db::init(conn).unwrap();
+        assert_eq!(db.schema_version().unwrap(), MIGRATIONS.len());
+        assert_eq!(
+            db.count("messages"),
+            2,
+            "rebuild must not cascade-delete messages"
+        );
+        assert_eq!(db.get_messages(1).unwrap().len(), 2);
+
+        // the new source is accepted, and foreign keys are enforced again
+        let mut cx = conv("cx", "2026-01-01T00:00:00Z", 1);
+        cx.source = "codex".into();
+        assert_eq!(db.upsert_conversations(&[cx]).unwrap().inserted, 1);
+        assert!(db.conn.execute("INSERT INTO messages (conversation_id, idx, role, content) VALUES (999, 0, 'user', 'x')", []).is_err());
+    }
+
+    #[test]
+    fn settings_accept_only_known_keys() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(db.get_setting("consent").unwrap(), None);
+        db.set_setting("consent", r#"{"version":1}"#).unwrap();
+        db.set_setting("consent", r#"{"version":2}"#).unwrap();
+        assert_eq!(
+            db.get_setting("consent").unwrap().as_deref(),
+            Some(r#"{"version":2}"#)
+        );
+        assert!(db.set_setting("api_key", "x").is_err());
+        assert!(db.get_setting("anything").is_err());
     }
 
     #[test]

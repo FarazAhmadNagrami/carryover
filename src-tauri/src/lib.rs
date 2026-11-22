@@ -1,13 +1,15 @@
 //! Carryover native host: process running, provider detection, local files
 //! and SQLite. Domain logic lives in the TypeScript `core/` package.
 
-mod claude_code;
+mod apps;
 mod commands;
 mod db;
 mod error;
 mod ollama;
+mod openai_compat;
 mod providers;
 mod runner;
+mod sessions;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -30,7 +32,7 @@ pub fn run() {
                 runs: Mutex::new(HashMap::new()),
                 http: reqwest::Client::new(),
                 sandbox_dir,
-                sessions_root: claude_code::sessions_root(&paths.home_dir()?),
+                home: paths.home_dir()?,
             });
             Ok(())
         })
@@ -38,9 +40,14 @@ pub fn run() {
             commands::detect_providers,
             commands::run_prompt,
             commands::cancel_run,
-            commands::list_claude_code_sessions,
-            commands::read_claude_code_session,
-            commands::mark_claude_code_imported,
+            commands::detect_apps,
+            commands::list_sessions,
+            commands::read_session,
+            commands::mark_sessions_imported,
+            commands::get_setting,
+            commands::set_setting,
+            commands::save_endpoints,
+            commands::list_endpoints,
             commands::save_conversations,
             commands::list_conversations,
             commands::get_messages,

@@ -11,10 +11,12 @@ use tauri::State;
 use tauri::ipc::Channel;
 use tokio::sync::oneshot;
 
-use crate::claude_code::{self, SessionFile};
+use crate::apps::{self, DetectedApp, Dirs};
 use crate::db::{ConversationIn, ConversationSummary, Db, MessageDto, ResponseIn, UpsertStats};
 use crate::error::{AppError, AppResult};
+use crate::openai_compat::{self, Endpoint};
 use crate::providers::{self, DetectedProvider, OLLAMA_URL, ProviderRef};
+use crate::sessions::{self, SessionFile, SessionSource};
 use crate::{ollama, runner};
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -26,7 +28,7 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// Empty directory CLIs run in, so they never see a real project.
     pub sandbox_dir: PathBuf,
-    pub sessions_root: PathBuf,
+    pub home: PathBuf,
 }
 
 impl AppState {
@@ -34,6 +36,13 @@ impl AppState {
         // A panic while holding the lock leaves data consistent (every write is
         // a transaction), so recover instead of poisoning the app forever.
         self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn endpoints(&self) -> AppResult<Vec<Endpoint>> {
+        match self.db().get_setting("endpoints")? {
+            Some(json) => Ok(serde_json::from_str(&json)?),
+            None => Ok(Vec::new()),
+        }
     }
 }
 
@@ -46,13 +55,34 @@ pub enum RunEvent {
 #[tauri::command]
 pub async fn detect_providers(state: State<'_, AppState>) -> AppResult<Vec<DetectedProvider>> {
     let dir = &state.sandbox_dir;
-    let (claude, codex, ollama) = tokio::join!(
+    let (claude, codex, gemini, ollama) = tokio::join!(
         providers::detect_claude(dir),
         providers::detect_codex(dir),
+        providers::detect_gemini(dir),
         providers::detect_ollama(&state.http)
     );
-    let mut all = vec![claude, codex];
+    let mut all = vec![claude, codex, gemini];
     all.extend(ollama);
+    let endpoints = state.endpoints()?;
+    let pings = futures_util::future::join_all(
+        endpoints
+            .iter()
+            .map(|e| openai_compat::ping(&state.http, e)),
+    )
+    .await;
+    for (e, ping) in endpoints.into_iter().zip(pings) {
+        all.push(DetectedProvider {
+            id: e.id,
+            kind: providers::ProviderKind::OpenaiCompat,
+            model: Some(e.model),
+            name: Some(e.name),
+            version: None,
+            status: match ping {
+                Ok(()) => providers::ProviderStatus::Ready,
+                Err(message) => providers::ProviderStatus::Error { message },
+            },
+        });
+    }
     Ok(all)
 }
 
@@ -86,24 +116,26 @@ pub async fn run_prompt(
         });
     };
     let result = match provider {
-        ProviderRef::Claude | ProviderRef::Codex => {
-            let name = if provider == ProviderRef::Claude {
-                "claude"
-            } else {
-                "codex"
+        ProviderRef::Claude | ProviderRef::Codex | ProviderRef::Gemini => {
+            let (name, build): (&str, providers::SpecBuilder) = match provider {
+                ProviderRef::Claude => ("claude", providers::claude_spec),
+                ProviderRef::Codex => ("codex", providers::codex_spec),
+                _ => ("gemini", providers::gemini_spec),
             };
             match providers::find_program(name) {
                 None => Err(AppError::Provider(format!("{name} is not installed"))),
                 Some(program) => {
-                    let spec = if provider == ProviderRef::Claude {
-                        providers::claude_spec(program, None, &state.sandbox_dir)
-                    } else {
-                        providers::codex_spec(program, None, &state.sandbox_dir)
-                    };
+                    let spec = build(program, None, &state.sandbox_dir);
                     runner::run_streaming(&spec, &prompt, RUN_TIMEOUT, cancel, emit).await
                 }
             }
         }
+        ProviderRef::Endpoint { id } => match state.endpoints()?.into_iter().find(|e| e.id == id) {
+            None => Err(AppError::Invalid(format!("no local endpoint '{id}'"))),
+            Some(e) => {
+                openai_compat::generate(&state.http, &e, &prompt, RUN_TIMEOUT, cancel, emit).await
+            }
+        },
         ProviderRef::Ollama { model } => {
             ollama::generate(
                 &state.http,
@@ -135,13 +167,20 @@ pub fn cancel_run(state: State<'_, AppState>, run_id: String) -> bool {
     tx.is_some_and(|tx| tx.send(()).is_ok())
 }
 
+/// Which AI apps are installed, with local session counts.
+#[tauri::command]
+pub fn detect_apps(state: State<'_, AppState>) -> Vec<DetectedApp> {
+    apps::detect_apps(&Dirs::from_env(state.home.clone()))
+}
+
 /// Session files that are new or changed since the last import (all if `force`).
 #[tauri::command]
-pub fn list_claude_code_sessions(
+pub fn list_sessions(
     state: State<'_, AppState>,
+    source: SessionSource,
     force: bool,
 ) -> AppResult<Vec<SessionFile>> {
-    let files = claude_code::list_session_files(&state.sessions_root)?;
+    let files = sessions::list_session_files(source, &source.root(&state.home))?;
     if force {
         return Ok(files);
     }
@@ -153,12 +192,54 @@ pub fn list_claude_code_sessions(
 }
 
 #[tauri::command]
-pub fn read_claude_code_session(state: State<'_, AppState>, path: String) -> AppResult<String> {
-    claude_code::read_session(&state.sessions_root, &path)
+pub fn read_session(
+    state: State<'_, AppState>,
+    source: SessionSource,
+    path: String,
+) -> AppResult<String> {
+    sessions::read_session(source, &source.root(&state.home), &path)
+}
+
+/// Only whitelisted keys (see `db::SETTING_KEYS`). Values are JSON strings.
+#[tauri::command]
+pub fn get_setting(state: State<'_, AppState>, key: String) -> AppResult<Option<String>> {
+    state.db().get_setting(&key)
 }
 
 #[tauri::command]
-pub fn mark_claude_code_imported(
+pub fn set_setting(state: State<'_, AppState>, key: String, value: String) -> AppResult<()> {
+    if key == "endpoints" {
+        return Err(AppError::Invalid("use save_endpoints".into()));
+    }
+    serde_json::from_str::<serde_json::Value>(&value)?;
+    state.db().set_setting(&key, &value)
+}
+
+/// Replace the list of local endpoints. Each one is validated (loopback only).
+#[tauri::command]
+pub fn save_endpoints(state: State<'_, AppState>, endpoints: Vec<Endpoint>) -> AppResult<()> {
+    let mut seen = std::collections::HashSet::new();
+    for e in &endpoints {
+        openai_compat::validate(e)?;
+        if !seen.insert(&e.id) {
+            return Err(AppError::Invalid(format!(
+                "two endpoints are named '{}'",
+                e.name
+            )));
+        }
+    }
+    state
+        .db()
+        .set_setting("endpoints", &serde_json::to_string(&endpoints)?)
+}
+
+#[tauri::command]
+pub fn list_endpoints(state: State<'_, AppState>) -> AppResult<Vec<Endpoint>> {
+    state.endpoints()
+}
+
+#[tauri::command]
+pub fn mark_sessions_imported(
     state: State<'_, AppState>,
     files: Vec<(String, i64)>,
 ) -> AppResult<()> {
