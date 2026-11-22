@@ -1,7 +1,17 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ConversationSummary, Source } from "../types";
-import { buildSessionGraph, buildToolGraph, NODE_H, NODE_W, ringSizes, SOURCE_COLORS, type GraphNode } from "./build";
+import {
+  autoView,
+  buildSessionGraph,
+  buildTopicGraph,
+  buildToolGraph,
+  NODE_H,
+  NODE_W,
+  ringSizes,
+  SOURCE_COLORS,
+  type GraphNode,
+} from "./build";
 
 let nextId = 1;
 function conv(source: Source, updatedAt: string, project?: string): ConversationSummary {
@@ -118,5 +128,34 @@ describe("graph layouts never overlap cards", () => {
       Array.from({ length: 100 }, (_, i) => conv("codex", `2026-01-01T00:00:${String(i % 60).padStart(2, "0")}Z`)),
     );
     expect(overlaps(g.nodes)).toEqual([]);
+  });
+});
+
+describe("buildTopicGraph", () => {
+  it("makes one hub per topic and groups chats imported later separately", () => {
+    const a = conv("codex", "2026-01-01T00:00:00Z");
+    const b = conv("claude-code", "2026-01-02T00:00:00Z");
+    const c = conv("chatgpt", "2026-01-03T00:00:00Z");
+    const late = conv("codex", "2026-01-04T00:00:00Z");
+    const g = buildTopicGraph([a, b, c, late], {
+      topics: [
+        { name: "Rust", description: "", conversationIds: [a.id, b.id, 999] }, // 999: deleted chat
+        { name: "Travel", description: "", conversationIds: [c.id, a.id] }, // a listed twice
+      ],
+    });
+    const hubs = g.nodes.filter((n) => n.kind === "hub");
+    expect(hubs.map((h) => h.label)).toEqual(["Rust · 2", "Travel · 1", "Not in a topic yet · 1"]);
+    const sessions = g.nodes.filter((n) => n.kind === "session");
+    expect(new Set(sessions.map((n) => n.id)).size).toBe(sessions.length); // each chat once
+    expect(sessions.find((n) => n.conversationId === b.id)?.color).toBe(SOURCE_COLORS["claude-code"]);
+    expect(overlaps(g.nodes)).toEqual([]);
+  });
+});
+
+describe("autoView", () => {
+  it("uses sessions for small histories, topics (or tools) for large ones", () => {
+    expect(autoView(10, true)).toBe("session");
+    expect(autoView(75, true)).toBe("topic");
+    expect(autoView(75, false)).toBe("tool");
   });
 });

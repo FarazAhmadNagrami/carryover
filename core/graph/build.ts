@@ -1,3 +1,4 @@
+import type { TopicSet } from "../topics/topics";
 import type { ConversationSummary, Source } from "../types";
 
 /** Fixed per-source colors (spec: Claude orange, ChatGPT green, Claude Code blue). */
@@ -17,14 +18,27 @@ export const SOURCE_LABELS: Record<Source, string> = {
   antigravity: "Antigravity",
 };
 
-export type GraphView = "session" | "tool";
+export type GraphView = "session" | "topic" | "tool";
+
+/** Auto mode: few chats read best as sessions; many need grouping. */
+export const AUTO_SESSION_LIMIT = 30;
+export function autoView(conversationCount: number, hasTopics: boolean): GraphView {
+  if (conversationCount < AUTO_SESSION_LIMIT) return "session";
+  return hasTopics ? "topic" : "tool";
+}
+
+/** Distinct, readable hub colours for topics (sessions keep their app colour). */
+const TOPIC_COLORS = ["#0ea5e9", "#f59e0b", "#14b8a6", "#e11d48", "#6366f1", "#84cc16", "#d946ef", "#64748b"];
 
 /** Renderer-agnostic graph. The UI maps this onto React Flow nodes/edges. */
 export interface GraphNode {
   id: string;
   kind: "session" | "hub";
   label: string;
-  source: Source;
+  /** App the chat came from; absent on topic hubs. */
+  source?: Source;
+  /** Topic name, on topic hubs. */
+  topic?: string;
   color: string;
   position: { x: number; y: number };
   /** Present on session nodes. */
@@ -129,31 +143,39 @@ export function ringSizes(total: number): number[] {
   return sizes;
 }
 
+interface Cluster {
+  id: string;
+  label: string;
+  color: string;
+  source?: Source;
+  topic?: string;
+  convs: ConversationSummary[];
+}
+
 /**
- * Tool view: one hub per tool with its conversations on concentric rings
- * around it. Ring radii and capacities come from the card size, so cards never
- * overlap (positions are card centres converted to React Flow's top-left).
- * Only tools with at least one conversation get a hub.
+ * One hub per cluster with its conversations on concentric rings around it.
+ * Ring radii and capacities come from the card size, so cards never overlap
+ * (positions are card centres converted to React Flow's top-left).
  */
-export function buildToolGraph(convs: ConversationSummary[]): Graph {
+function clusterGraph(clusters: Cluster[]): Graph {
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
   let left = 0; // left edge of the next cluster
 
-  for (const source of SOURCES) {
-    const list = convs.filter((c) => c.source === source).sort(byUpdatedDesc);
+  for (const cl of clusters) {
+    const list = [...cl.convs].sort(byUpdatedDesc);
     if (list.length === 0) continue;
 
     const rings = ringSizes(list.length);
     const extent = ringRadius(rings.length - 1) + NODE_W / 2; // half-width of this cluster
     const cx = left + extent;
-    const hubId = `hub-${source}`;
     nodes.push({
-      id: hubId,
+      id: cl.id,
       kind: "hub",
-      label: `${SOURCE_LABELS[source]} · ${list.length}`,
-      source,
-      color: SOURCE_COLORS[source],
+      label: `${cl.label} · ${list.length}`,
+      source: cl.source,
+      topic: cl.topic,
+      color: cl.color,
       position: { x: cx - HUB_W / 2, y: -HUB_H / 2 },
     });
 
@@ -167,8 +189,9 @@ export function buildToolGraph(convs: ConversationSummary[]): Graph {
         const c = list[idx]!;
         const x = cx + r * Math.cos(angle);
         const y = r * Math.sin(angle);
+        // a chat can sit in one cluster only, so node ids stay unique
         nodes.push(sessionNode(c, Math.round(x - NODE_W / 2), Math.round(y - NODE_H / 2)));
-        edges.push({ id: `h${c.id}`, source: hubId, target: `c${c.id}`, kind: "hub" });
+        edges.push({ id: `${cl.id}-${c.id}`, source: cl.id, target: `c${c.id}`, kind: "hub" });
       }
     });
     left = cx + extent + GAP * 6;
@@ -176,6 +199,47 @@ export function buildToolGraph(convs: ConversationSummary[]): Graph {
   return { nodes, edges };
 }
 
-export function buildGraph(view: GraphView, convs: ConversationSummary[]): Graph {
-  return view === "session" ? buildSessionGraph(convs) : buildToolGraph(convs);
+/** Tool view: one hub per app that has conversations. */
+export function buildToolGraph(convs: ConversationSummary[]): Graph {
+  return clusterGraph(
+    SOURCES.map((source) => ({
+      id: `hub-${source}`,
+      label: SOURCE_LABELS[source],
+      color: SOURCE_COLORS[source],
+      source,
+      convs: convs.filter((c) => c.source === source),
+    })),
+  );
+}
+
+/**
+ * Topic view: one hub per topic. Conversations imported after the topic set
+ * was built (not in any topic) are grouped under "Not in a topic yet".
+ */
+export function buildTopicGraph(convs: ConversationSummary[], set: TopicSet): Graph {
+  const byId = new Map(convs.map((c) => [c.id, c]));
+  const placed = new Set<number>();
+  const clusters: Cluster[] = set.topics.map((t, i) => ({
+    id: `topic-${i}`,
+    label: t.name,
+    topic: t.name,
+    color: TOPIC_COLORS[i % TOPIC_COLORS.length]!,
+    convs: t.conversationIds.flatMap((id) => {
+      const c = byId.get(id);
+      if (!c || placed.has(id)) return [];
+      placed.add(id);
+      return [c];
+    }),
+  }));
+  const unplaced = convs.filter((c) => !placed.has(c.id));
+  if (unplaced.length) {
+    clusters.push({ id: "topic-new", label: "Not in a topic yet", topic: "", color: "#94a3b8", convs: unplaced });
+  }
+  return clusterGraph(clusters);
+}
+
+export function buildGraph(view: GraphView, convs: ConversationSummary[], topics?: TopicSet | null): Graph {
+  if (view === "session") return buildSessionGraph(convs);
+  if (view === "topic" && topics) return buildTopicGraph(convs, topics);
+  return buildToolGraph(convs);
 }
