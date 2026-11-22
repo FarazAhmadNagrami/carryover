@@ -258,6 +258,15 @@ pub struct SearchHit {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct VerdictRecord {
+    pub comparison_id: i64,
+    pub prompt: String,
+    pub verdict: serde_json::Value,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct SavedPrompt {
     pub id: i64,
     pub name: String,
@@ -722,6 +731,36 @@ impl Db {
         Ok(())
     }
 
+    /// Every saved verdict with the prompt it judged, newest first.
+    pub fn list_verdicts(&self) -> AppResult<Vec<VerdictRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT v.comparison_id, c.prompt, v.verdict_json, v.created_at
+             FROM verdicts v JOIN comparisons c ON c.id = v.comparison_id ORDER BY v.id DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (comparison_id, prompt, json, created_at) = row?;
+            // skip rows that can't be parsed rather than failing the whole list
+            if let Ok(verdict) = serde_json::from_str(&json) {
+                out.push(VerdictRecord {
+                    comparison_id,
+                    prompt,
+                    verdict,
+                    created_at,
+                });
+            }
+        }
+        Ok(out)
+    }
+
     pub fn list_prompts(&self) -> AppResult<Vec<SavedPrompt>> {
         let mut stmt = self
             .conn
@@ -988,6 +1027,27 @@ mod tests {
             "a forgotten chat is not re-imported"
         );
         assert!(db.forget_conversation(id).is_err());
+    }
+
+    #[test]
+    fn lists_verdicts_with_their_prompt() {
+        let mut db = Db::open_in_memory().unwrap();
+        let resp = |p: &str| ResponseIn {
+            provider_id: p.into(),
+            status: "done".into(),
+            content: "x".into(),
+            error: None,
+            duration_ms: None,
+        };
+        let (cid, _) = db
+            .save_comparison("Write a Rust parser", &[resp("a"), resp("b")])
+            .unwrap();
+        db.save_verdict(cid, "j", &serde_json::json!({"overall": {"winner": "r1"}}))
+            .unwrap();
+        let list = db.list_verdicts().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].prompt, "Write a Rust parser");
+        assert_eq!(list[0].verdict["overall"]["winner"], "r1");
     }
 
     #[test]

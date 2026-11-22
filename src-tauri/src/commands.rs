@@ -14,7 +14,7 @@ use tokio::sync::oneshot;
 use crate::apps::{self, DetectedApp, Dirs};
 use crate::db::{
     ConversationIn, ConversationSummary, Db, MessageDto, ResponseIn, SavedPrompt, SearchHit,
-    TopicInput, TopicSetMeta, UpsertStats,
+    TopicInput, TopicSetMeta, UpsertStats, VerdictRecord,
 };
 use crate::error::{AppError, AppResult};
 use crate::openai_compat::{self, Endpoint};
@@ -283,6 +283,11 @@ pub fn search(state: State<'_, AppState>, query: String) -> AppResult<Vec<Search
 #[tauri::command]
 pub fn forget_conversation(state: State<'_, AppState>, conversation_id: i64) -> AppResult<()> {
     state.db().forget_conversation(conversation_id)
+}
+
+#[tauri::command]
+pub fn list_verdicts(state: State<'_, AppState>) -> AppResult<Vec<VerdictRecord>> {
+    state.db().list_verdicts()
 }
 
 #[tauri::command]

@@ -71,6 +71,7 @@ pub fn run() {
             commands::set_auto_sync,
             commands::search,
             commands::forget_conversation,
+            commands::list_verdicts,
             commands::list_prompts,
             commands::save_prompt,
             commands::delete_prompt,
