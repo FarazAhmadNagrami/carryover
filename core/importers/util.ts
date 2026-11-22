@@ -4,7 +4,11 @@ export const TITLE_MAX = 80;
 
 /** First line of a message, trimmed to a readable title. */
 export function titleFrom(text: string | undefined, fallback = "Untitled chat"): string {
-  const line = (text ?? "").split(/\r?\n/).find((l) => l.trim())?.trim() ?? "";
+  const line =
+    (text ?? "")
+      .split(/\r?\n/)
+      .find((l) => l.trim())
+      ?.trim() ?? "";
   if (!line) return fallback;
   return line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1).trimEnd()}…` : line;
 }

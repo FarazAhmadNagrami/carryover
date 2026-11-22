@@ -1,10 +1,4 @@
-import {
-  JUDGE_CATEGORIES,
-  type CategoryVerdict,
-  type JudgePass,
-  type JudgeVerdict,
-  type SlotWinner,
-} from "../types";
+import { JUDGE_CATEGORIES, type CategoryVerdict, type JudgePass, type JudgeVerdict, type SlotWinner } from "../types";
 
 /** Map a slot in a given pass back to a response id ("tie" passes through). */
 function resolve(winner: SlotWinner, order: readonly [string, string]): string | "tie" {

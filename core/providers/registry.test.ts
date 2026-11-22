@@ -27,7 +27,13 @@ describe("buildProviderList", () => {
 
   it("shows user-configured local endpoints by name, as local", () => {
     const list = buildProviderList([
-      { id: "endpoint:lmstudio", kind: "openai-compat", name: "LM Studio", model: "my-finetune", status: { state: "ready" } },
+      {
+        id: "endpoint:lmstudio",
+        kind: "openai-compat",
+        name: "LM Studio",
+        model: "my-finetune",
+        status: { state: "ready" },
+      },
     ]);
     const ep = list.find((p) => p.id === "endpoint:lmstudio");
     expect(ep).toMatchObject({ label: "LM Studio", locality: "local" });

@@ -10,7 +10,8 @@ import { parseCodexSession } from "./codex";
 import { detectFormat, importFiles } from "./importFiles";
 import { mergeConsecutive, titleFrom } from "./util";
 
-const fixture = (name: string) => readFileSync(fileURLToPath(new URL(`./__fixtures__/${name}`, import.meta.url)), "utf8");
+const fixture = (name: string) =>
+  readFileSync(fileURLToPath(new URL(`./__fixtures__/${name}`, import.meta.url)), "utf8");
 
 describe("parseClaudeCodeSession", () => {
   const conv = parseClaudeCodeSession(fixture("claude-code-session.jsonl"), "fallback")!;
@@ -39,7 +40,9 @@ describe("parseClaudeCodeSession", () => {
   });
 
   it("prefers a custom title over the AI title", () => {
-    const text = fixture("claude-code-session.jsonl") + '\n{"type":"custom-title","customTitle":"My title","sessionId":"sess-123"}';
+    const text =
+      fixture("claude-code-session.jsonl") +
+      '\n{"type":"custom-title","customTitle":"My title","sessionId":"sess-123"}';
     expect(parseClaudeCodeSession(text, "x")?.title).toBe("My title");
   });
 
@@ -49,7 +52,11 @@ describe("parseClaudeCodeSession", () => {
   });
 
   it("falls back to the file id and first prompt", () => {
-    const line = JSON.stringify({ type: "user", message: { role: "user", content: "Hello\nthere" }, timestamp: "2026-01-01T00:00:00Z" });
+    const line = JSON.stringify({
+      type: "user",
+      message: { role: "user", content: "Hello\nthere" },
+      timestamp: "2026-01-01T00:00:00Z",
+    });
     expect(parseClaudeCodeSession(line, "file-id")).toMatchObject({ externalId: "file-id", title: "Hello" });
   });
 });
