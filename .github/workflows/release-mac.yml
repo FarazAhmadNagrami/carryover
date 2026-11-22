@@ -24,6 +24,11 @@ jobs:
           workspaces: src-tauri
       - run: pnpm install --frozen-lockfile
       - run: node scripts/build-mcp.mjs universal-apple-darwin
+      # The bundler also copies every package binary from the universal folder,
+      # and only joins the main app binary itself.
+      - run: |
+          mkdir -p src-tauri/target/universal-apple-darwin/release
+          cp src-tauri/binaries/carryover-mcp-universal-apple-darwin src-tauri/target/universal-apple-darwin/release/carryover-mcp
       # beforeBuildCommand would rebuild the sidecar for the host only.
       - run: pnpm tauri build --target universal-apple-darwin --bundles dmg --config '{"build":{"beforeBuildCommand":"pnpm build"}}'
       - run: cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg Carryover-macOS-universal.dmg
