@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Local-first cross-AI memory and comparison app"
 authors = ["FarazAhmadNagrami"]
 edition = "2024"
+default-run = "carryover"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -29,6 +30,9 @@ thiserror = "2.0.21"
 futures-util = "0.3.34"
 url = "2"
 notify = "8"
+argon2 = "0.6.0"
+chacha20poly1305 = "0.11.0"
+getrandom = "0.3"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

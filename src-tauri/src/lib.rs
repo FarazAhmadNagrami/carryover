@@ -2,9 +2,12 @@
 //! and SQLite. Domain logic lives in the TypeScript `core/` package.
 
 mod apps;
+mod backup;
 mod commands;
 mod db;
 mod error;
+pub mod mcp;
+mod memory_file;
 mod ollama;
 mod openai_compat;
 mod providers;
@@ -29,7 +32,8 @@ pub fn run() {
             let data_dir = paths.app_data_dir()?;
             let sandbox_dir = paths.app_cache_dir()?.join("sandbox");
             std::fs::create_dir_all(&sandbox_dir)?;
-            let db = db::Db::open(&data_dir.join("carryover.db"))?;
+            let db_path = data_dir.join("carryover.db");
+            let db = db::Db::open(&db_path)?;
             let auto_sync_on = db
                 .get_setting("autoSync")
                 .ok()
@@ -43,6 +47,7 @@ pub fn run() {
                 http: reqwest::Client::new(),
                 sandbox_dir,
                 home: paths.home_dir()?,
+                db_path,
                 auto_sync: Mutex::new(None),
             });
             if auto_sync_on {
@@ -72,6 +77,19 @@ pub fn run() {
             commands::search,
             commands::forget_conversation,
             commands::list_verdicts,
+            commands::memory_inputs,
+            commands::mark_memory_processed,
+            commands::save_facts,
+            commands::list_facts,
+            commands::set_fact_status,
+            commands::update_fact_text,
+            commands::delete_fact,
+            commands::memory_file_status,
+            commands::write_memory_file,
+            commands::remove_memory_section,
+            commands::mcp_info,
+            commands::create_backup,
+            commands::restore_backup,
             commands::list_prompts,
             commands::save_prompt,
             commands::delete_prompt,

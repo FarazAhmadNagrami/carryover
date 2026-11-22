@@ -168,7 +168,34 @@ const MIGRATIONS: &[&str] = &[
         created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
     "#,
+    // v6: memory layer. Facts extracted from chats, linked to their sources.
+    r#"
+    CREATE TABLE facts (
+        id          INTEGER PRIMARY KEY,
+        text        TEXT NOT NULL,
+        category    TEXT NOT NULL,
+        confidence  REAL NOT NULL,
+        status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+        sources     TEXT NOT NULL DEFAULT '[]',
+        learned_at  TEXT NOT NULL,
+        provider_id TEXT NOT NULL,
+        created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    CREATE TABLE fact_sources (
+        fact_id         INTEGER NOT NULL REFERENCES facts (id) ON DELETE CASCADE,
+        conversation_id INTEGER NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+        PRIMARY KEY (fact_id, conversation_id)
+    );
+    -- Which chats (at which version) facts have been extracted from.
+    CREATE TABLE memory_processed (
+        conversation_id INTEGER PRIMARY KEY REFERENCES conversations (id) ON DELETE CASCADE,
+        updated_at      TEXT NOT NULL
+    );
+    "#,
 ];
+
+/// Characters of a chat's user messages a memory model may see (see core/memory).
+pub const MEMORY_CHARS: i64 = 1500;
 
 /// Characters of the first user message a topic model may see (see core/topics).
 pub const TOPIC_SNIPPET_CHARS: i64 = 200;
@@ -176,7 +203,13 @@ pub const TOPIC_SNIPPET_CHARS: i64 = 200;
 pub const SOURCES: [&str; 5] = ["claude", "chatgpt", "claude-code", "codex", "antigravity"];
 
 /// Settings the UI may read and write. Anything else is rejected.
-pub const SETTING_KEYS: [&str; 4] = ["consent", "endpoints", "autoSync", "topicConsent"];
+pub const SETTING_KEYS: [&str; 5] = [
+    "consent",
+    "endpoints",
+    "autoSync",
+    "topicConsent",
+    "memoryConsent",
+];
 
 // ------------------------------------------------------------------ DTOs
 // Field names match core/types.ts via camelCase.
@@ -258,6 +291,42 @@ pub struct SearchHit {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct MemoryInput {
+    pub conversation_id: i64,
+    pub source: String,
+    pub title: String,
+    pub updated_at: String,
+    pub user_text: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FactIn {
+    pub text: String,
+    pub category: String,
+    pub confidence: f64,
+    pub sources: Vec<String>,
+    pub learned_at: String,
+    pub provider_id: String,
+    pub conversation_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FactOut {
+    pub id: i64,
+    pub text: String,
+    pub category: String,
+    pub confidence: f64,
+    pub status: String,
+    pub sources: Vec<String>,
+    pub learned_at: String,
+    pub provider_id: String,
+    pub conversation_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct VerdictRecord {
     pub comparison_id: i64,
     pub prompt: String,
@@ -326,6 +395,33 @@ impl Db {
         let mut db = Self { conn };
         db.migrate()?;
         Ok(db)
+    }
+
+    /// The underlying connection (for read-only work such as backups).
+    pub fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// Replace the database file at `live` with `restored`, keeping the old
+    /// file as `<name>.before-restore`, then reopen and migrate.
+    pub fn swap_in(&mut self, live: &Path, restored: &Path) -> AppResult<()> {
+        // Close the live file first: Windows can't rename an open database.
+        drop(std::mem::replace(
+            &mut self.conn,
+            Connection::open_in_memory()?,
+        ));
+        let keep = live.with_extension("db.before-restore");
+        let _ = std::fs::remove_file(&keep);
+        if live.exists() {
+            std::fs::rename(live, &keep)?;
+        }
+        for ext in ["db-wal", "db-shm"] {
+            let _ = std::fs::remove_file(live.with_extension(ext));
+        }
+        std::fs::rename(restored, live)?;
+        let fresh = Self::open(live)?;
+        self.conn = fresh.conn;
+        Ok(())
     }
 
     pub fn schema_version(&self) -> AppResult<usize> {
@@ -727,6 +823,11 @@ impl Db {
             params![source, external_id],
         )?;
         tx.execute("DELETE FROM conversations WHERE id = ?1", [id])?; // messages cascade, FTS via trigger
+        // A memory learned only from this chat is forgotten with it.
+        tx.execute(
+            "DELETE FROM facts WHERE id NOT IN (SELECT fact_id FROM fact_sources)",
+            [],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -759,6 +860,158 @@ impl Db {
             }
         }
         Ok(out)
+    }
+
+    /// Per chat: title and the USER's messages joined and cut to MEMORY_CHARS
+    /// characters (assistant text never included). With `only_new`, chats
+    /// already processed at their current version are skipped.
+    pub fn memory_inputs(&self, only_new: bool) -> AppResult<Vec<MemoryInput>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.source, c.title, c.updated_at,
+                    COALESCE((SELECT substr(group_concat(content, char(10)), 1, ?1)
+                              FROM (SELECT content FROM messages m
+                                    WHERE m.conversation_id = c.id AND m.role = 'user' ORDER BY m.idx)), '')
+             FROM conversations c
+             LEFT JOIN memory_processed p ON p.conversation_id = c.id
+             WHERE NOT ?2 OR p.updated_at IS NULL OR p.updated_at <> c.updated_at
+             ORDER BY c.updated_at DESC",
+        )?;
+        let rows = stmt.query_map(params![MEMORY_CHARS, only_new], |r| {
+            Ok(MemoryInput {
+                conversation_id: r.get(0)?,
+                source: r.get(1)?,
+                title: r.get(2)?,
+                updated_at: r.get(3)?,
+                user_text: r.get(4)?,
+            })
+        })?;
+        Ok(rows
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|i| !i.user_text.trim().is_empty())
+            .collect())
+    }
+
+    pub fn mark_memory_processed(&mut self, ids: &[i64]) -> AppResult<()> {
+        let tx = self.conn.transaction()?;
+        for id in ids {
+            tx.execute(
+                "INSERT INTO memory_processed (conversation_id, updated_at)
+                 SELECT id, updated_at FROM conversations WHERE id = ?1
+                 ON CONFLICT (conversation_id) DO UPDATE SET updated_at = excluded.updated_at",
+                [id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Store newly extracted facts as pending (the user reviews them).
+    pub fn save_facts(&mut self, facts: &[FactIn]) -> AppResult<Vec<i64>> {
+        let tx = self.conn.transaction()?;
+        let mut ids = Vec::new();
+        for f in facts {
+            if f.text.trim().is_empty() || f.text.chars().count() > 300 {
+                return Err(AppError::Invalid(
+                    "fact text must be 1-300 characters".into(),
+                ));
+            }
+            if !(0.0..=1.0).contains(&f.confidence) {
+                return Err(AppError::Invalid(
+                    "confidence must be between 0 and 1".into(),
+                ));
+            }
+            tx.execute(
+                "INSERT INTO facts (text, category, confidence, sources, learned_at, provider_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    f.text.trim(),
+                    f.category,
+                    f.confidence,
+                    serde_json::to_string(&f.sources)?,
+                    f.learned_at,
+                    f.provider_id
+                ],
+            )?;
+            let id = tx.last_insert_rowid();
+            for cid in &f.conversation_ids {
+                // chats forgotten meanwhile are simply not linked
+                tx.execute(
+                    "INSERT OR IGNORE INTO fact_sources (fact_id, conversation_id)
+                     SELECT ?1, id FROM conversations WHERE id = ?2",
+                    params![id, cid],
+                )?;
+            }
+            ids.push(id);
+        }
+        tx.commit()?;
+        Ok(ids)
+    }
+
+    pub fn list_facts(&self) -> AppResult<Vec<FactOut>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT f.id, f.text, f.category, f.confidence, f.status, f.sources, f.learned_at, f.provider_id,
+                    COALESCE((SELECT json_group_array(conversation_id) FROM fact_sources s WHERE s.fact_id = f.id), '[]')
+             FROM facts f ORDER BY f.learned_at DESC, f.id DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                FactOut {
+                    id: r.get(0)?,
+                    text: r.get(1)?,
+                    category: r.get(2)?,
+                    confidence: r.get(3)?,
+                    status: r.get(4)?,
+                    sources: Vec::new(),
+                    learned_at: r.get(6)?,
+                    provider_id: r.get(7)?,
+                    conversation_ids: Vec::new(),
+                },
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(8)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (mut f, sources, convs) = row?;
+            f.sources = serde_json::from_str(&sources).unwrap_or_default();
+            f.conversation_ids = serde_json::from_str(&convs).unwrap_or_default();
+            out.push(f);
+        }
+        Ok(out)
+    }
+
+    pub fn set_fact_status(&self, id: i64, status: &str) -> AppResult<()> {
+        if !matches!(status, "pending" | "approved" | "rejected") {
+            return Err(AppError::Invalid(format!("bad status '{status}'")));
+        }
+        let n = self.conn.execute(
+            "UPDATE facts SET status = ?2 WHERE id = ?1",
+            params![id, status],
+        )?;
+        if n == 0 {
+            return Err(AppError::Invalid("memory not found".into()));
+        }
+        Ok(())
+    }
+
+    pub fn update_fact_text(&self, id: i64, text: &str) -> AppResult<()> {
+        let text = text.trim();
+        if text.is_empty() || text.chars().count() > 300 {
+            return Err(AppError::Invalid(
+                "fact text must be 1-300 characters".into(),
+            ));
+        }
+        self.conn.execute(
+            "UPDATE facts SET text = ?2 WHERE id = ?1",
+            params![id, text],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_fact(&self, id: i64) -> AppResult<()> {
+        self.conn.execute("DELETE FROM facts WHERE id = ?1", [id])?;
+        Ok(())
     }
 
     pub fn list_prompts(&self) -> AppResult<Vec<SavedPrompt>> {
@@ -1050,6 +1303,113 @@ mod tests {
         assert_eq!(list[0].verdict["overall"]["winner"], "r1");
     }
 
+    fn fact_in(text: &str, convs: &[i64]) -> FactIn {
+        FactIn {
+            text: text.into(),
+            category: "preference".into(),
+            confidence: 0.8,
+            sources: vec!["claude-code".into()],
+            learned_at: "2026-01-02T00:00:00Z".into(),
+            provider_id: "codex-cli".into(),
+            conversation_ids: convs.to_vec(),
+        }
+    }
+
+    #[test]
+    fn memory_inputs_use_only_user_messages_trimmed_and_track_processing() {
+        let mut db = Db::open_in_memory().unwrap();
+        let mut a = conv("a", "2026-01-02T00:00:00Z", 4);
+        a.messages[0].content = "I prefer Rust".into();
+        a.messages[1].content = "ASSISTANT SECRET".into();
+        a.messages[2].content = "x".repeat(3000);
+        db.upsert_conversations(&[a.clone()]).unwrap();
+        let id = db.list_conversations().unwrap()[0].id;
+
+        let inputs = db.memory_inputs(true).unwrap();
+        assert_eq!(inputs.len(), 1);
+        assert!(inputs[0].user_text.starts_with("I prefer Rust\n"));
+        assert_eq!(inputs[0].user_text.chars().count(), 1500);
+        assert!(!inputs[0].user_text.contains("ASSISTANT"));
+
+        db.mark_memory_processed(&[id]).unwrap();
+        assert!(
+            db.memory_inputs(true).unwrap().is_empty(),
+            "processed chats are skipped"
+        );
+        assert_eq!(
+            db.memory_inputs(false).unwrap().len(),
+            1,
+            "unless asked for all"
+        );
+
+        a.updated_at = "2026-01-05T00:00:00Z".into();
+        a.messages.push(MessageDto {
+            role: "user".into(),
+            content: "more".into(),
+            created_at: None,
+        });
+        db.upsert_conversations(&[a]).unwrap();
+        assert_eq!(
+            db.memory_inputs(true).unwrap().len(),
+            1,
+            "a chat that changed is read again"
+        );
+    }
+
+    #[test]
+    fn facts_lifecycle_and_forgetting_their_only_source() {
+        let mut db = Db::open_in_memory().unwrap();
+        db.upsert_conversations(&[
+            conv("a", "2026-01-02T00:00:00Z", 2),
+            conv("b", "2026-01-03T00:00:00Z", 2),
+        ])
+        .unwrap();
+        let ids: Vec<i64> = db
+            .list_conversations()
+            .unwrap()
+            .iter()
+            .map(|c| c.id)
+            .collect();
+        let (b, a) = (ids[0], ids[1]);
+        let f = db
+            .save_facts(&[
+                fact_in("Prefers Rust", &[a]),
+                fact_in("Builds Carryover", &[a, b, 999]),
+            ])
+            .unwrap();
+
+        let facts = db.list_facts().unwrap();
+        assert_eq!(facts.len(), 2);
+        assert!(facts.iter().all(|x| x.status == "pending"));
+        let carry = facts.iter().find(|x| x.text == "Builds Carryover").unwrap();
+        let mut linked = carry.conversation_ids.clone();
+        linked.sort();
+        assert_eq!(
+            linked,
+            {
+                let mut v = vec![a, b];
+                v.sort();
+                v
+            },
+            "unknown chat 999 is not linked"
+        );
+
+        db.set_fact_status(f[0], "approved").unwrap();
+        assert!(db.set_fact_status(f[0], "maybe").is_err());
+        db.update_fact_text(f[0], "Prefers Rust for CLIs").unwrap();
+
+        // forgetting chat a removes the fact that only it supported, keeps the shared one
+        db.forget_conversation(a).unwrap();
+        let left: Vec<String> = db
+            .list_facts()
+            .unwrap()
+            .into_iter()
+            .map(|x| x.text)
+            .collect();
+        assert_eq!(left, ["Builds Carryover"]);
+        assert!(db.save_facts(&[fact_in("", &[b])]).is_err());
+    }
+
     #[test]
     fn prompt_library_crud_and_validation() {
         let db = Db::open_in_memory().unwrap();
@@ -1066,6 +1426,26 @@ mod tests {
         assert_eq!(db.list_prompts().unwrap().len(), 1);
         assert!(db.save_prompt("", "x").is_err());
         assert!(db.save_prompt("n", "   ").is_err());
+    }
+
+    #[test]
+    fn restoring_swaps_in_the_backup_and_keeps_the_old_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("carryover.db");
+        let mut db = Db::open(&live).unwrap();
+        db.upsert_conversations(&[conv("current", "2026-01-02T00:00:00Z", 1)]).unwrap();
+
+        let other_path = dir.path().join("other.db");
+        {
+            let mut other = Db::open(&other_path).unwrap();
+            other.upsert_conversations(&[conv("from-backup", "2026-01-03T00:00:00Z", 1)]).unwrap();
+        }
+        db.swap_in(&live, &other_path).unwrap();
+
+        let ids: Vec<String> = db.list_conversations().unwrap().into_iter().map(|c| c.external_id).collect();
+        assert_eq!(ids, ["from-backup"]);
+        assert!(live.with_extension("db.before-restore").exists(), "old data is kept");
+        assert_eq!(db.schema_version().unwrap(), MIGRATIONS.len());
     }
 
     #[test]

@@ -13,8 +13,8 @@ use tokio::sync::oneshot;
 
 use crate::apps::{self, DetectedApp, Dirs};
 use crate::db::{
-    ConversationIn, ConversationSummary, Db, MessageDto, ResponseIn, SavedPrompt, SearchHit,
-    TopicInput, TopicSetMeta, UpsertStats, VerdictRecord,
+    ConversationIn, ConversationSummary, Db, FactIn, FactOut, MemoryInput, MessageDto, ResponseIn,
+    SavedPrompt, SearchHit, TopicInput, TopicSetMeta, UpsertStats, VerdictRecord,
 };
 use crate::error::{AppError, AppResult};
 use crate::openai_compat::{self, Endpoint};
@@ -32,6 +32,8 @@ pub struct AppState {
     /// Empty directory CLIs run in, so they never see a real project.
     pub sandbox_dir: PathBuf,
     pub home: PathBuf,
+    /// Where the live database file is (for backup restore).
+    pub db_path: PathBuf,
     /// Running folder watcher while auto-sync is on.
     pub auto_sync: Mutex<Option<crate::watcher::AutoSync>>,
 }
@@ -283,6 +285,150 @@ pub fn search(state: State<'_, AppState>, query: String) -> AppResult<Vec<Search
 #[tauri::command]
 pub fn forget_conversation(state: State<'_, AppState>, conversation_id: i64) -> AppResult<()> {
     state.db().forget_conversation(conversation_id)
+}
+
+#[tauri::command]
+pub fn memory_inputs(state: State<'_, AppState>, only_new: bool) -> AppResult<Vec<MemoryInput>> {
+    state.db().memory_inputs(only_new)
+}
+
+#[tauri::command]
+pub fn mark_memory_processed(
+    state: State<'_, AppState>,
+    conversation_ids: Vec<i64>,
+) -> AppResult<()> {
+    state.db().mark_memory_processed(&conversation_ids)
+}
+
+#[tauri::command]
+pub fn save_facts(state: State<'_, AppState>, facts: Vec<FactIn>) -> AppResult<Vec<i64>> {
+    state.db().save_facts(&facts)
+}
+
+#[tauri::command]
+pub fn list_facts(state: State<'_, AppState>) -> AppResult<Vec<FactOut>> {
+    state.db().list_facts()
+}
+
+#[tauri::command]
+pub fn set_fact_status(state: State<'_, AppState>, id: i64, status: String) -> AppResult<()> {
+    state.db().set_fact_status(id, &status)
+}
+
+#[tauri::command]
+pub fn update_fact_text(state: State<'_, AppState>, id: i64, text: String) -> AppResult<()> {
+    state.db().update_fact_text(id, &text)
+}
+
+#[tauri::command]
+pub fn delete_fact(state: State<'_, AppState>, id: i64) -> AppResult<()> {
+    state.db().delete_fact(id)
+}
+
+#[tauri::command]
+pub fn memory_file_status(
+    state: State<'_, AppState>,
+    target: crate::memory_file::Target,
+) -> AppResult<crate::memory_file::FileStatus> {
+    crate::memory_file::status(target, &state.home)
+}
+
+/// Write the Carryover section into Claude Code's CLAUDE.md or Codex's AGENTS.md.
+/// Only our marked section changes; a backup is kept next to the file.
+#[tauri::command]
+pub fn write_memory_file(
+    state: State<'_, AppState>,
+    target: crate::memory_file::Target,
+    section: String,
+) -> AppResult<String> {
+    crate::memory_file::write(target, &state.home, &section)
+}
+
+#[tauri::command]
+pub fn remove_memory_section(
+    state: State<'_, AppState>,
+    target: crate::memory_file::Target,
+) -> AppResult<()> {
+    crate::memory_file::remove(target, &state.home)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupResult {
+    path: String,
+    bytes: u64,
+}
+
+/// Write an encrypted backup of everything to the Downloads folder.
+#[tauri::command]
+pub fn create_backup(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    password: String,
+) -> AppResult<BackupResult> {
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .download_dir()
+        .map_err(|e| AppError::Invalid(format!("no Downloads folder: {e}")))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let path = dir.join(format!("carryover-backup-{stamp}.carryover"));
+    let bytes = crate::backup::export(state.db().conn(), &password, &path)?;
+    Ok(BackupResult {
+        path: path.display().to_string(),
+        bytes,
+    })
+}
+
+/// Restore from an encrypted backup sent as the raw request body; the
+/// password comes in the `x-carryover-password` header. The current database
+/// is kept next to it as `carryover.db.before-restore`.
+#[tauri::command]
+pub fn restore_backup(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> AppResult<()> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(AppError::Invalid(
+            "send the backup file as raw bytes".into(),
+        ));
+    };
+    let password = request
+        .headers()
+        .get("x-carryover-password")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| AppError::Invalid("missing password".into()))?;
+    let staged = state.db_path.with_extension("db.restore");
+    crate::backup::restore_to(bytes, password, &staged)?;
+    state.db().swap_in(&state.db_path, &staged)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpInfo {
+    /// Path of the carryover-mcp executable, if it was built next to the app.
+    server_path: Option<String>,
+    db_path: String,
+}
+
+#[tauri::command]
+pub fn mcp_info() -> McpInfo {
+    let exe = std::env::current_exe().ok();
+    let name = if cfg!(windows) {
+        "carryover-mcp.exe"
+    } else {
+        "carryover-mcp"
+    };
+    let server = exe
+        .and_then(|e| e.parent().map(|d| d.join(name)))
+        .filter(|p| p.exists());
+    McpInfo {
+        server_path: server.map(|p| p.display().to_string()),
+        db_path: crate::mcp::default_db_path().display().to_string(),
+    }
 }
 
 #[tauri::command]
