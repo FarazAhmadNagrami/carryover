@@ -13,8 +13,8 @@ use tokio::sync::oneshot;
 
 use crate::apps::{self, DetectedApp, Dirs};
 use crate::db::{
-    ConversationIn, ConversationSummary, Db, MessageDto, ResponseIn, TopicInput, TopicSetMeta,
-    UpsertStats,
+    ConversationIn, ConversationSummary, Db, MessageDto, ResponseIn, SavedPrompt, SearchHit,
+    TopicInput, TopicSetMeta, UpsertStats,
 };
 use crate::error::{AppError, AppResult};
 use crate::openai_compat::{self, Endpoint};
@@ -268,6 +268,36 @@ pub fn set_auto_sync(
 #[tauri::command]
 pub fn run_setup_step(app_id: String, step: String) -> AppResult<String> {
     crate::setup::run_step(&app_id, &step).map(String::from)
+}
+
+#[tauri::command]
+pub fn search(state: State<'_, AppState>, query: String) -> AppResult<Vec<SearchHit>> {
+    if query.len() > 500 {
+        return Err(AppError::Invalid("search is too long".into()));
+    }
+    state.db().search(&query, 50)
+}
+
+/// Forget a conversation everywhere Carryover keeps it. The original app's
+/// files are not touched; the chat is just never imported again.
+#[tauri::command]
+pub fn forget_conversation(state: State<'_, AppState>, conversation_id: i64) -> AppResult<()> {
+    state.db().forget_conversation(conversation_id)
+}
+
+#[tauri::command]
+pub fn list_prompts(state: State<'_, AppState>) -> AppResult<Vec<SavedPrompt>> {
+    state.db().list_prompts()
+}
+
+#[tauri::command]
+pub fn save_prompt(state: State<'_, AppState>, name: String, text: String) -> AppResult<i64> {
+    state.db().save_prompt(&name, &text)
+}
+
+#[tauri::command]
+pub fn delete_prompt(state: State<'_, AppState>, id: i64) -> AppResult<()> {
+    state.db().delete_prompt(id)
 }
 
 #[tauri::command]

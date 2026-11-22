@@ -136,6 +136,38 @@ const MIGRATIONS: &[&str] = &[
         created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
     "#,
+    // v5: full-text search, forgotten chats, prompt library.
+    r#"
+    CREATE VIRTUAL TABLE messages_fts USING fts5(
+        content, content='messages', content_rowid='id', tokenize='unicode61 remove_diacritics 2'
+    );
+    INSERT INTO messages_fts (messages_fts) VALUES ('rebuild');
+    CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
+        INSERT INTO messages_fts (rowid, content) VALUES (new.id, new.content);
+    END;
+    CREATE TRIGGER messages_fts_ad AFTER DELETE ON messages BEGIN
+        INSERT INTO messages_fts (messages_fts, rowid, content) VALUES ('delete', old.id, old.content);
+    END;
+    CREATE TRIGGER messages_fts_au AFTER UPDATE ON messages BEGIN
+        INSERT INTO messages_fts (messages_fts, rowid, content) VALUES ('delete', old.id, old.content);
+        INSERT INTO messages_fts (rowid, content) VALUES (new.id, new.content);
+    END;
+
+    -- One-click forget: tombstones so a forgotten chat is never re-imported.
+    CREATE TABLE forgotten (
+        source       TEXT NOT NULL,
+        external_id  TEXT NOT NULL,
+        forgotten_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        PRIMARY KEY (source, external_id)
+    );
+
+    CREATE TABLE prompts (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        text       TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    "#,
 ];
 
 /// Characters of the first user message a topic model may see (see core/topics).
@@ -192,6 +224,45 @@ pub struct UpsertStats {
     pub inserted: usize,
     pub updated: usize,
     pub unchanged: usize,
+}
+
+/// Turn user input into a safe FTS5 query: every word quoted (so operators and
+/// punctuation can't break the syntax), all required, last word as a prefix.
+pub fn fts_query(input: &str) -> Option<String> {
+    let words: Vec<String> = input
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .take(12)
+        .map(|w| format!("\"{w}\""))
+        .collect();
+    let (last, rest) = words.split_last()?;
+    let mut q = rest.join(" AND ");
+    if !q.is_empty() {
+        q.push_str(" AND ");
+    }
+    q.push_str(last);
+    q.push('*');
+    Some(q)
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub conversation_id: i64,
+    pub source: String,
+    pub title: String,
+    pub updated_at: String,
+    /// Matching text with hits wrapped in [ ]; empty for title-only matches.
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedPrompt {
+    pub id: i64,
+    pub name: String,
+    pub text: String,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -331,6 +402,18 @@ impl Db {
         for c in convs {
             if !SOURCES.contains(&c.source.as_str()) {
                 return Err(AppError::Invalid(format!("unknown source '{}'", c.source)));
+            }
+            let is_forgotten: bool = tx
+                .query_row(
+                    "SELECT 1 FROM forgotten WHERE source = ?1 AND external_id = ?2",
+                    params![c.source, c.external_id],
+                    |_| Ok(true),
+                )
+                .optional()?
+                .unwrap_or(false);
+            if is_forgotten {
+                stats.unchanged += 1;
+                continue;
             }
             let existing: Option<(i64, String, i64)> = tx
                 .query_row(
@@ -581,6 +664,102 @@ impl Db {
         Ok(())
     }
 
+    /// Full-text search over message text and titles, one hit per conversation
+    /// (best match first). Every word must match; the last word may be a prefix.
+    pub fn search(&self, query: &str, limit: i64) -> AppResult<Vec<SearchHit>> {
+        let Some(fts) = fts_query(query) else {
+            return Ok(Vec::new());
+        };
+        let title_like = format!("%{}%", query.trim().replace('%', "\\%").replace('_', "\\_"));
+        let mut stmt = self.conn.prepare(
+            "WITH hits AS MATERIALIZED (
+                 SELECT m.conversation_id AS cid,
+                        snippet(messages_fts, 0, '[', ']', '…', 12) AS snip,
+                        bm25(messages_fts) AS rank
+                 FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
+                 WHERE messages_fts MATCH ?1
+             ),
+             best AS (
+                 SELECT cid, snip, MIN(rank) AS rank FROM hits GROUP BY cid
+                 UNION ALL
+                 SELECT id, '', -1000.0 FROM conversations WHERE title LIKE ?2 ESCAPE '\\'
+             )
+             SELECT c.id, c.source, c.title, c.updated_at, MAX(b.snip), MIN(b.rank)
+             FROM best b JOIN conversations c ON c.id = b.cid
+             GROUP BY c.id ORDER BY MIN(b.rank) LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![fts, title_like, limit], |r| {
+            Ok(SearchHit {
+                conversation_id: r.get(0)?,
+                source: r.get(1)?,
+                title: r.get(2)?,
+                updated_at: r.get(3)?,
+                snippet: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Delete a conversation and everything derived from it here, and remember
+    /// it so imports and auto-sync never bring it back. Source files are untouched.
+    pub fn forget_conversation(&mut self, id: i64) -> AppResult<()> {
+        let tx = self.conn.transaction()?;
+        let key: Option<(String, String)> = tx
+            .query_row(
+                "SELECT source, external_id FROM conversations WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (source, external_id) =
+            key.ok_or_else(|| AppError::Invalid("conversation not found".into()))?;
+        tx.execute(
+            "INSERT OR IGNORE INTO forgotten (source, external_id) VALUES (?1, ?2)",
+            params![source, external_id],
+        )?;
+        tx.execute("DELETE FROM conversations WHERE id = ?1", [id])?; // messages cascade, FTS via trigger
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn list_prompts(&self) -> AppResult<Vec<SavedPrompt>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name, text, created_at FROM prompts ORDER BY id DESC")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(SavedPrompt {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                text: r.get(2)?,
+                created_at: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn save_prompt(&self, name: &str, text: &str) -> AppResult<i64> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 80 {
+            return Err(AppError::Invalid(
+                "prompt name must be 1-80 characters".into(),
+            ));
+        }
+        if text.trim().is_empty() || text.len() > 100_000 {
+            return Err(AppError::Invalid("prompt text is empty or too long".into()));
+        }
+        self.conn.execute(
+            "INSERT INTO prompts (name, text) VALUES (?1, ?2)",
+            params![name, text],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn delete_prompt(&self, id: i64) -> AppResult<()> {
+        self.conn
+            .execute("DELETE FROM prompts WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     #[cfg(test)]
     fn count(&self, table: &str) -> i64 {
         self.conn
@@ -653,6 +832,8 @@ mod tests {
             "rebuild must not cascade-delete messages"
         );
         assert_eq!(db.get_messages(1).unwrap().len(), 2);
+        // the v5 search index is built from messages that existed before the upgrade
+        assert_eq!(db.search("yo", 5).unwrap().len(), 1);
 
         // the new source is accepted, and foreign keys are enforced again
         let mut cx = conv("cx", "2026-01-01T00:00:00Z", 1);
@@ -710,6 +891,121 @@ mod tests {
             db.save_topic_set("x", "x", 0, &serde_json::json!({"nope": 1}))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn builds_safe_fts_queries() {
+        assert_eq!(
+            fts_query("rate limit").as_deref(),
+            Some("\"rate\" AND \"limit\"*")
+        );
+        assert_eq!(
+            fts_query("  \"; DROP TABLE x; -- ").as_deref(),
+            Some("\"DROP\" AND \"TABLE\" AND \"x\"*")
+        );
+        assert_eq!(
+            fts_query("NEAR(a b) OR c").as_deref(),
+            Some("\"NEAR\" AND \"a\" AND \"b\" AND \"OR\" AND \"c\"*")
+        );
+        assert_eq!(fts_query(" ?! "), None);
+    }
+
+    #[test]
+    fn searches_message_text_and_titles_one_hit_per_chat() {
+        let mut db = Db::open_in_memory().unwrap();
+        let mut a = conv("a", "2026-01-02T00:00:00Z", 2);
+        a.messages[0].content = "How do I add rate limiting to the login route?".into();
+        a.messages[1].content = "Use a token bucket; rate limiting per user.".into();
+        let mut b = conv("b", "2026-01-03T00:00:00Z", 2);
+        b.title = "Rate card for freelancing".into();
+        let c = conv("c", "2026-01-04T00:00:00Z", 2);
+        db.upsert_conversations(&[a, b, c]).unwrap();
+
+        let hits = db.search("rate", 10).unwrap();
+        let titles: Vec<_> = hits.iter().map(|h| h.title.as_str()).collect();
+        assert_eq!(hits.len(), 2, "{titles:?}");
+        assert!(titles.contains(&"t-a") && titles.contains(&"Rate card for freelancing"));
+        let a_hit = hits.iter().find(|h| h.title == "t-a").unwrap();
+        assert!(
+            a_hit.snippet.contains("[rate]")
+                || a_hit.snippet.contains("[Use]")
+                || a_hit.snippet.contains('['),
+            "{}",
+            a_hit.snippet
+        );
+
+        assert_eq!(
+            db.search("token buck", 10).unwrap().len(),
+            1,
+            "prefix on the last word"
+        );
+        assert!(db.search("nothing-matches-this", 10).unwrap().is_empty());
+        assert!(db.search("%", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_index_follows_updates_and_deletes() {
+        let mut db = Db::open_in_memory().unwrap();
+        let mut a = conv("a", "2026-01-02T00:00:00Z", 1);
+        a.messages[0].content = "kubernetes ingress".into();
+        db.upsert_conversations(&[a.clone()]).unwrap();
+        assert_eq!(db.search("kubernetes", 5).unwrap().len(), 1);
+        // re-import with changed text replaces the indexed text
+        a.updated_at = "2026-01-03T00:00:00Z".into();
+        a.messages[0].content = "docker compose".into();
+        db.upsert_conversations(&[a]).unwrap();
+        assert!(db.search("kubernetes", 5).unwrap().is_empty());
+        assert_eq!(db.search("docker", 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn forgetting_removes_everything_and_blocks_reimport() {
+        let mut db = Db::open_in_memory().unwrap();
+        let mut a = conv("a", "2026-01-02T00:00:00Z", 2);
+        a.messages[0].content = "secret plans".into();
+        db.upsert_conversations(&[a.clone()]).unwrap();
+        let id = db.list_conversations().unwrap()[0].id;
+
+        db.forget_conversation(id).unwrap();
+        assert_eq!(db.count("conversations") + db.count("messages"), 0);
+        assert!(
+            db.search("secret", 5).unwrap().is_empty(),
+            "gone from the search index"
+        );
+
+        let stats = db.upsert_conversations(&[a]).unwrap();
+        assert_eq!(
+            stats,
+            UpsertStats {
+                inserted: 0,
+                updated: 0,
+                unchanged: 1
+            }
+        );
+        assert_eq!(
+            db.count("conversations"),
+            0,
+            "a forgotten chat is not re-imported"
+        );
+        assert!(db.forget_conversation(id).is_err());
+    }
+
+    #[test]
+    fn prompt_library_crud_and_validation() {
+        let db = Db::open_in_memory().unwrap();
+        let id = db
+            .save_prompt(" Code review ", "Review this diff for bugs")
+            .unwrap();
+        db.save_prompt("Explain", "Explain like I'm five").unwrap();
+        let list = db.list_prompts().unwrap();
+        assert_eq!(
+            list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["Explain", "Code review"]
+        );
+        db.delete_prompt(id).unwrap();
+        assert_eq!(db.list_prompts().unwrap().len(), 1);
+        assert!(db.save_prompt("", "x").is_err());
+        assert!(db.save_prompt("n", "   ").is_err());
     }
 
     #[test]
