@@ -21,3 +21,12 @@ second) and self-preference bias. A single pass therefore can't be trusted.
 * Each judgement costs two judge calls.
 * Inconsistent results are shown as such. That is useful information, and V3's
   personal leaderboard will count only consistent verdicts.
+
+## Update (2026-11-22): user-chosen criteria and judging notes
+The four categories are now defaults rather than a fixed list. Users pick from
+nine presets (`core/judge/criteria.ts`), add up to 8 criteria of their own by
+name, and can add free-text notes ("I'm a beginner"). Custom names become slug
+ids (`custom-…`) used as JSON keys. The parser builds its schema from the
+requested ids and drops anything extra. The user's notes are fenced like the
+answers and explicitly ranked below the judging rules. Position-bias handling
+is unchanged: both passes must agree per criterion and overall.

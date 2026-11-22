@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildProviderList } from "@core/providers/registry";
@@ -30,9 +30,10 @@ const run = (runId: string, providerId: string, text: string): Run => ({
 });
 const runs = [run("r1", "claude-cli", "GOOD answer"), run("r2", "codex-cli", "WEAK answer")];
 
-function pass(a: number, b: number, winner: JudgePass["winner"]): string {
+function pass(a: number, b: number, winner: JudgePass["winner"], ids?: string[]): string {
   const c = { a, b, reason: "Model A is more precise" };
-  return JSON.stringify({ categories: { accuracy: c, reasoning: c, completeness: c, clarity: c }, winner, summary: "" });
+  const keys = ids ?? ["accuracy", "reasoning", "completeness", "clarity"];
+  return JSON.stringify({ categories: Object.fromEntries(keys.map((k) => [k, c])), winner, summary: "" });
 }
 
 /** A fair judge: always prefers whichever slot holds the GOOD answer. */
@@ -58,12 +59,12 @@ describe("JudgePanel", () => {
 
     expect(await screen.findByText(/Model A wins/)).toBeInTheDocument();
     expect(screen.getByText(/same result with order swapped/)).toBeInTheDocument();
-    expect(screen.queryByText(/Claude\)/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Claude Code\)/)).not.toBeInTheDocument();
     expect(runPrompt).toHaveBeenCalledTimes(2);
     expect(saveVerdict).toHaveBeenCalled();
 
     await userEvent.click(screen.getByRole("button", { name: /Reveal models/ }));
-    expect(screen.getByText(/Model A \(Claude\) wins/)).toBeInTheDocument();
+    expect(screen.getByText(/Model A \(Claude Code\) wins/)).toBeInTheDocument();
   });
 
   it("refuses to declare a winner when the judge is position-biased", async () => {
@@ -77,8 +78,39 @@ describe("JudgePanel", () => {
   it("warns about self-judging and cloud upload", async () => {
     render(<JudgePanel question="Q" runs={runs} providers={providers} />);
     await userEvent.selectOptions(screen.getByLabelText("Judge model"), "claude-cli");
-    expect(screen.getByText(/Claude is judging its own answer/)).toBeInTheDocument();
+    expect(screen.getByText(/Claude Code is judging its own answer/)).toBeInTheDocument();
     expect(screen.getByText(/Both answers will be sent to Anthropic/)).toBeInTheDocument();
+  });
+
+  it("judges on the criteria the user picks, plus their own and their notes", async () => {
+    const ids = ["accuracy", "reasoning", "completeness", "custom-speed"];
+    runPrompt.mockImplementation(async (_id, prompt) => {
+      expect(prompt).toContain('"custom-speed"');
+      expect(prompt).not.toContain('"clarity"');
+      expect(prompt).toContain("I only care about runtime");
+      return prompt.indexOf("GOOD") < prompt.indexOf("WEAK") ? pass(9, 4, "A", ids) : pass(4, 9, "B", ids);
+    });
+    render(<JudgePanel question="Q" runs={runs} providers={providers} />);
+
+    const group = screen.getByRole("group", { name: "Judging criteria" });
+    await userEvent.click(within(group).getByRole("button", { name: "Clarity" })); // turn off
+    await userEvent.type(screen.getByLabelText("Your own criterion"), "Speed{Enter}");
+    await userEvent.type(screen.getByLabelText("Notes for the judge"), "I only care about runtime");
+    await userEvent.click(screen.getByRole("button", { name: /Compare answers/ }));
+
+    expect(await screen.findByText(/Model A wins/)).toBeInTheDocument();
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("Speed")).toBeInTheDocument();
+    expect(within(table).queryByText("Clarity")).not.toBeInTheDocument();
+  });
+
+  it("can't judge with no criteria", async () => {
+    render(<JudgePanel question="Q" runs={runs} providers={providers} />);
+    const group = screen.getByRole("group", { name: "Judging criteria" });
+    for (const name of ["Accuracy", "Reasoning", "Completeness", "Clarity"]) {
+      await userEvent.click(within(group).getByRole("button", { name }));
+    }
+    expect(screen.getByRole("button", { name: /Compare answers/ })).toBeDisabled();
   });
 
   it("shows judge errors", async () => {

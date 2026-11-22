@@ -69,30 +69,37 @@ export interface ProviderInfo extends DetectedProvider {
 
 // ---------------------------------------------------------------- judging
 
-export const JUDGE_CATEGORIES = ["accuracy", "reasoning", "completeness", "clarity"] as const;
-export type JudgeCategory = (typeof JUDGE_CATEGORIES)[number];
+/** One thing the judge scores. Presets live in core/judge/criteria.ts; users can add their own. */
+export interface JudgeCriterion {
+  /** Lowercase slug used as the JSON key, e.g. "accuracy" or "custom-beginner-friendly". */
+  id: string;
+  label: string;
+  /** What the judge should look for. */
+  description: string;
+}
 
 /** Which anonymized slot won. "tie" is a legitimate verdict from the judge. */
 export type Slot = "A" | "B";
 export type SlotWinner = Slot | "tie";
 
-/** Score for one category, as returned by the judge for one ordering. */
+/** Score for one criterion, as returned by the judge for one ordering. */
 export interface CategoryScore {
   a: number;
   b: number;
   reason: string;
 }
 
-/** One judge pass, in the anonymized frame it was asked in. */
+/** One judge pass, in the anonymized frame it was asked in. Keyed by criterion id. */
 export interface JudgePass {
-  categories: Record<JudgeCategory, CategoryScore>;
+  categories: Record<string, CategoryScore>;
   winner: SlotWinner;
   summary: string;
 }
 
-/** Final per-category result, mapped back to real response ids. */
+/** Final per-criterion result, mapped back to real response ids. */
 export interface CategoryVerdict {
-  category: JudgeCategory;
+  category: string;
+  label: string;
   /** Response id of the winner, "tie", or null when the two passes disagree. */
   winner: string | "tie" | null;
   consistent: boolean;
@@ -105,6 +112,9 @@ export interface JudgeVerdict {
   judgeProviderId: string;
   /** Response ids in the order they were labelled A, B in the first pass. */
   order: [string, string];
+  criteria: JudgeCriterion[];
+  /** Extra instructions the user gave the judge, if any. */
+  instructions?: string;
   overall: { winner: string | "tie" | null; consistent: boolean };
   categories: CategoryVerdict[];
   passes: [JudgePass, JudgePass];

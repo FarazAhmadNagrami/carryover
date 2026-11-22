@@ -1,13 +1,15 @@
 import { AlertTriangle, CheckCircle2, Eye, EyeOff, Gavel, HelpCircle } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { defaultCriteria } from "@core/judge/criteria";
 import { runJudge } from "@core/judge/runJudge";
 import { isAvailable } from "@core/providers/registry";
-import type { JudgeVerdict, ProviderInfo } from "@core/types";
+import type { JudgeCriterion, JudgeVerdict, ProviderInfo } from "@core/types";
 import { Badge, Button, Card, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
 import { cn, errorMessage } from "@/lib/utils";
 import type { Run } from "../compare/compareState";
 import { LocalityBadge } from "../providers/ProviderPicker";
+import { CriteriaPicker } from "./CriteriaPicker";
 
 interface Props {
   question: string;
@@ -28,6 +30,8 @@ export function JudgePanel({ question, runs, providers, comparisonId }: Props) {
   const [verdict, setVerdict] = useState<JudgeVerdict | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [revealed, setRevealed] = useState(false);
+  const [criteria, setCriteria] = useState<JudgeCriterion[]>(defaultCriteria);
+  const [instructions, setInstructions] = useState("");
 
   // Defaults: a judge that is not a contestant if possible; the first two answers.
   useEffect(() => {
@@ -67,6 +71,8 @@ export function JudgePanel({ question, runs, providers, comparisonId }: Props) {
           { id: a.runId, content: a.text },
           { id: b.runId, content: b.text },
         ],
+        criteria,
+        instructions,
         run: (id, prompt) => api.runPrompt(id, prompt),
       });
       setVerdict(v);
@@ -131,13 +137,23 @@ export function JudgePanel({ question, runs, providers, comparisonId }: Props) {
             ))}
           </div>
         )}
-        <Button onClick={start} disabled={!judge || !pair || status === "running"}>
+        <Button onClick={start} disabled={!judge || !pair || criteria.length === 0 || status === "running"}>
           {status === "running" ? <Spinner /> : <Gavel className="h-4 w-4" />}
           {status === "running" ? "Judging (2 passes)…" : "Compare answers"}
         </Button>
       </div>
 
-      <div className="mt-2 flex flex-wrap gap-2 text-xs text-muted-foreground">
+      <div className="mt-4">
+        <CriteriaPicker
+          criteria={criteria}
+          onChange={setCriteria}
+          instructions={instructions}
+          onInstructionsChange={setInstructions}
+          disabled={status === "running"}
+        />
+      </div>
+
+      <div className="mt-3 flex flex-wrap gap-2 text-xs text-muted-foreground">
         {judge && <LocalityBadge provider={judge} />}
         {judge?.locality === "cloud" && <span>Both answers will be sent to {judge.vendor}.</span>}
         {selfJudging && (
@@ -173,7 +189,7 @@ export function JudgePanel({ question, runs, providers, comparisonId }: Props) {
           <table className="w-full text-sm">
             <thead className="text-left text-xs text-muted-foreground">
               <tr>
-                <th className="py-1 font-medium">Category</th>
+                <th className="py-1 font-medium">Criterion</th>
                 <th className="py-1 font-medium">A</th>
                 <th className="py-1 font-medium">B</th>
                 <th className="py-1 font-medium">Winner</th>
@@ -183,7 +199,7 @@ export function JudgePanel({ question, runs, providers, comparisonId }: Props) {
             <tbody>
               {verdict.categories.map((c) => (
                 <tr key={c.category} className="border-t border-border align-top">
-                  <td className="py-2 pr-3 capitalize">{c.category}</td>
+                  <td className="py-2 pr-3">{c.label}</td>
                   <td className="py-2 pr-3 tabular-nums">{c.scores[verdict.order[0]]}</td>
                   <td className="py-2 pr-3 tabular-nums">{c.scores[verdict.order[1]]}</td>
                   <td className={cn("py-2 pr-3 whitespace-nowrap", !c.consistent && "text-amber-600")}>
