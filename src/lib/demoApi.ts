@@ -19,19 +19,21 @@ import type {
   UpsertStats,
 } from "./api";
 
+// A made-up person (a data scientist), so the preview and the promo video
+// never resemble anyone's real history.
 const TOPICS = [
-  "Repository overview",
-  "SQLite migrations in Rust",
-  "Fix flaky login test",
-  "React version upgrade",
-  "SSO with JWT",
+  "Monorepo build caching",
+  "LoRA fine-tuning plan",
+  "RAG eval pipeline",
+  "Churn model with XGBoost",
+  "Feature store design",
   "Rate limiting the API",
-  "Cricket stats notebook",
-  "PHP vulnerability check",
-  "Design tokens for dark mode",
-  "Kubernetes ingress setup",
-  "Explain monads simply",
-  "Trip plan for Lisbon",
+  "Vector database comparison",
+  "Kubernetes GPU scheduling",
+  "Postgres index tuning",
+  "Marathon training plan",
+  "Sourdough starter tips",
+  "Weekend trip to Kyoto",
 ];
 
 function makeConversations(): ConversationSummary[] {
@@ -107,15 +109,17 @@ function fakeReply(providerId: string, prompt: string): string {
     for (const l of lines) {
       const [key, title = ""] = l.split(" | ");
       const t = title.toLowerCase();
-      const name = /rust|sqlite|api|jwt|sso|kubernetes|react|login|php/.test(t)
-        ? "Software engineering"
-        : /trip|lisbon/.test(t)
-          ? "Travel"
-          : /repository|overview/.test(t)
-            ? "Codebase tours"
-            : /monad|explain|cricket|design/.test(t)
-              ? "Learning"
-              : "Other";
+      const name = /lora|rag|churn|feature|vector/.test(t)
+        ? "Machine learning"
+        : /api|kubernetes|postgres/.test(t)
+          ? "Infrastructure"
+          : /trip|kyoto/.test(t)
+            ? "Travel"
+            : /monorepo|caching/.test(t)
+              ? "Developer tooling"
+              : /marathon|sourdough/.test(t)
+                ? "Hobbies"
+                : "Other";
       (groups[name] ??= []).push(key!);
     }
     return JSON.stringify({
@@ -127,20 +131,20 @@ function fakeReply(providerId: string, prompt: string): string {
     return JSON.stringify({
       facts: [
         {
-          text: "Prefers TypeScript and Rust for side projects",
+          text: "Prefers PyTorch over TensorFlow",
           category: "preference",
           confidence: 0.85,
           chats: keys.slice(0, 2),
         },
         {
-          text: "Is building a local-first app called Carryover",
+          text: "Is fine-tuning a support chatbot with LoRA",
           category: "project",
           confidence: 0.9,
           chats: keys.slice(0, 3),
         },
-        { text: "Uses Windows with a touchpad", category: "tool", confidence: 0.6, chats: keys.slice(1, 2) },
-        { text: "Prefers tabs for indentation", category: "preference", confidence: 0.5, chats: keys.slice(2, 3) },
-        { text: "Prefers spaces for indentation", category: "preference", confidence: 0.7, chats: keys.slice(3, 4) },
+        { text: "Runs experiments on a single A100 GPU", category: "tool", confidence: 0.6, chats: keys.slice(1, 2) },
+        { text: "Prefers notebooks for exploring data", category: "preference", confidence: 0.5, chats: keys.slice(2, 3) },
+        { text: "Prefers plain scripts over notebooks", category: "preference", confidence: 0.7, chats: keys.slice(3, 4) },
       ].filter((f) => f.chats.length),
     });
   }
@@ -153,9 +157,9 @@ function fakeReply(providerId: string, prompt: string): string {
     return known.length ? known.join("\n") : "I don't know anything about you yet.";
   }
   if (prompt.includes("Find pairs that contradict")) {
-    const tabs = prompt.match(/^(f\d+): Prefers tabs/m)?.[1];
-    const spaces = prompt.match(/^(f\d+): Prefers spaces/m)?.[1];
-    return JSON.stringify({ conflicts: tabs && spaces ? [{ a: tabs, b: spaces, reason: "Tabs vs spaces" }] : [] });
+    const a = prompt.match(/^(f\d+): Prefers notebooks/m)?.[1];
+    const b = prompt.match(/^(f\d+): Prefers plain scripts/m)?.[1];
+    return JSON.stringify({ conflicts: a && b ? [{ a, b, reason: "Notebooks vs scripts" }] : [] });
   }
   if (prompt.includes("Selected line to explain"))
     return "In plain words: this line means the answer is choosing the simpler option first.";
@@ -344,8 +348,8 @@ export const demoApi: Api = {
   },
   listConversations: async () => conversations,
   getMessages: async (id): Promise<Message[]> => [
-    { role: "user", content: `Demo question for conversation #${id}` },
-    { role: "assistant", content: "Demo answer. In the desktop app this shows the real imported chat." },
+    { role: "user", content: `Sample chat #${id}: can you help me with this?` },
+    { role: "assistant", content: "Sample answer. In the desktop app this shows your real imported chat." },
   ],
 
   saveComparison: async (_prompt, responses) => ({ comparisonId: 1, responseIds: responses.map((_, i) => i + 1) }),
