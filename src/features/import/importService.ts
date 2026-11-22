@@ -2,6 +2,7 @@ import { importFiles, type ImportResult, type InputFile } from "@core/importers/
 import { parseClaudeCodeSession } from "@core/importers/claudeCode";
 import { parseAntigravitySummary } from "@core/importers/antigravity";
 import { parseCodexSession } from "@core/importers/codex";
+import { activeInRange, fileMaySpanRange, type DateRange } from "@core/importers/range";
 import type { Conversation } from "@core/types";
 import type { Api, SessionSource, UpsertStats } from "@/lib/api";
 
@@ -34,6 +35,8 @@ export interface SessionImportResult {
   scanned: number;
   /** Files with no real prompt (e.g. aborted sessions). */
   empty: number;
+  /** Conversations outside the chosen date range (not marked imported, so a wider range picks them up later). */
+  outOfRange: number;
   failed: { path: string; error: string }[];
   stats: UpsertStats;
 }
@@ -45,11 +48,24 @@ export interface SessionImportResult {
 export async function importLocalSessions(
   api: ImportApi,
   source: SessionSource,
-  { force = false, onProgress }: { force?: boolean; onProgress?: (done: number, total: number) => void } = {},
+  {
+    force = false,
+    range = {},
+    onProgress,
+  }: { force?: boolean; range?: DateRange; onProgress?: (done: number, total: number) => void } = {},
 ): Promise<SessionImportResult> {
   const parse = PARSERS[source];
-  const files = await api.listSessions(source, force);
-  const result: SessionImportResult = { scanned: files.length, empty: 0, failed: [], stats: emptyStats() };
+  // Antigravity's "mtime" is a change marker, not a time, so it can't be used to skip.
+  const mtimeIsTime = source !== "antigravity";
+  const all = await api.listSessions(source, force);
+  const files = mtimeIsTime ? all.filter((f) => fileMaySpanRange(f.mtimeMs, range)) : all;
+  const result: SessionImportResult = {
+    scanned: files.length,
+    empty: 0,
+    outOfRange: all.length - files.length,
+    failed: [],
+    stats: emptyStats(),
+  };
 
   for (let i = 0; i < files.length; i += BATCH) {
     const batch = files.slice(i, i + BATCH);
@@ -60,8 +76,11 @@ export async function importLocalSessions(
         const text = await api.readSession(source, f.path);
         const id = f.path.replace(/^.*[\\/]/, "").replace(/\.jsonl$/i, "");
         const conv = parse(text, id);
-        if (conv) convs.push(conv);
-        else result.empty++;
+        if (!conv) result.empty++;
+        else if (!activeInRange(conv, range)) {
+          result.outOfRange++;
+          continue; // not marked: a wider range should still import it
+        } else convs.push(conv);
         ok.push([f.path, f.mtimeMs]);
       } catch (err) {
         result.failed.push({ path: f.path, error: String(err) });
@@ -77,10 +96,21 @@ export async function importLocalSessions(
 
 export interface ExportImportResult extends ImportResult {
   stats: UpsertStats;
+  outOfRange: number;
 }
 
 /** Import dropped export files (.zip or conversations.json, or .jsonl sessions). */
-export async function importExportFiles(api: ImportApi, files: InputFile[]): Promise<ExportImportResult> {
+export async function importExportFiles(
+  api: ImportApi,
+  files: InputFile[],
+  range: DateRange = {},
+): Promise<ExportImportResult> {
   const parsed = importFiles(files);
-  return { ...parsed, stats: await saveInBatches(api, parsed.conversations) };
+  const conversations = parsed.conversations.filter((c) => activeInRange(c, range));
+  return {
+    ...parsed,
+    conversations,
+    outOfRange: parsed.conversations.length - conversations.length,
+    stats: await saveInBatches(api, conversations),
+  };
 }

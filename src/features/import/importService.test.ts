@@ -11,12 +11,15 @@ const session = (prompt: string) =>
     timestamp: "2026-01-01T00:00:00Z",
   });
 
+/** File modification times in the fake: 1 Nov 2026 (+ index ms). */
+const MTIME = Date.parse("2026-11-01T00:00:00Z");
+
 function fakeApi(files: Record<string, string | Error>) {
   const saved: Conversation[] = [];
   return {
     saved,
     api: {
-      listSessions: vi.fn(async () => Object.keys(files).map((path, i) => ({ path, mtimeMs: 100 + i, size: 1 }))),
+      listSessions: vi.fn(async () => Object.keys(files).map((path, i) => ({ path, mtimeMs: MTIME + i, size: 1 }))),
       readSession: vi.fn(async (_source: string, path: string) => {
         const v = files[path];
         if (v instanceof Error) throw v;
@@ -42,12 +45,12 @@ describe("importLocalSessions", () => {
     const res = await importLocalSessions(api, "claude-code", { onProgress: progress });
 
     expect(saved.map((c) => c.title)).toEqual(["first"]);
-    expect(res).toMatchObject({ scanned: 3, empty: 1, stats: { inserted: 1 } });
+    expect(res).toMatchObject({ scanned: 3, empty: 1, outOfRange: 0, stats: { inserted: 1 } });
     expect(res.failed).toEqual([{ path: "C:/p/c.jsonl", error: "Error: locked" }]);
     // failed files are not marked, so they are retried next time
     expect(api.markSessionsImported).toHaveBeenCalledWith([
-      ["C:/p/a.jsonl", 100],
-      ["C:/p/b.jsonl", 101],
+      ["C:/p/a.jsonl", MTIME],
+      ["C:/p/b.jsonl", MTIME + 1],
     ]);
     expect(progress).toHaveBeenLastCalledWith(3, 3);
   });
@@ -70,6 +73,27 @@ describe("importLocalSessions", () => {
     const { api, saved } = fakeApi({ "C:/x/rollout-1.jsonl": codex });
     await importLocalSessions(api, "codex");
     expect(saved[0]).toMatchObject({ source: "codex", externalId: "cx1", title: "fix the bug" });
+  });
+
+  it("imports only chats active in the date range, and leaves the rest for later", async () => {
+    const at = (prompt: string, ts: string) =>
+      JSON.stringify({ type: "user", sessionId: prompt, message: { role: "user", content: prompt }, timestamp: ts });
+    const { api, saved } = fakeApi({
+      "old.jsonl": at("old", "2026-01-01T00:00:00Z"),
+      "new.jsonl": at("new", "2026-10-10T00:00:00Z"),
+    });
+    const res = await importLocalSessions(api, "claude-code", { range: { since: "2026-10-01T00:00:00.000Z" } });
+    expect(saved.map((c) => c.title)).toEqual(["new"]);
+    expect(res.outOfRange).toBe(1);
+    // the out-of-range file is not marked, so widening the range imports it later
+    expect(api.markSessionsImported).toHaveBeenCalledWith([["new.jsonl", MTIME + 1]]);
+  });
+
+  it("skips files not modified since the start date without reading them", async () => {
+    const { api } = fakeApi({ "a.jsonl": session("a") }); // modified 1 Nov 2026
+    const res = await importLocalSessions(api, "codex", { range: { since: "2026-12-01T00:00:00.000Z" } });
+    expect(api.readSession).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ scanned: 0, outOfRange: 1 });
   });
 
   it("saves large imports in batches", async () => {

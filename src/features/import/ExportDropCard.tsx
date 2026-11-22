@@ -4,6 +4,7 @@ import { SOURCE_COLORS } from "@core/graph/build";
 import { Card, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
 import { cn, errorMessage } from "@/lib/utils";
+import type { DateRange } from "@core/importers/range";
 import { importExportFiles, type ExportImportResult } from "./importService";
 
 function Dot({ color }: { color: string }) {
@@ -11,7 +12,7 @@ function Dot({ color }: { color: string }) {
 }
 
 /** Drop zone for official Claude / ChatGPT exports (.zip or conversations.json). */
-export function ExportDropCard({ onImported }: { onImported: () => void }) {
+export function ExportDropCard({ onImported, range = {} }: { onImported: () => void; range?: DateRange }) {
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -27,7 +28,7 @@ export function ExportDropCard({ onImported }: { onImported: () => void }) {
       const files = await Promise.all(
         Array.from(list).map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })),
       );
-      setResult(await importExportFiles(api, files));
+      setResult(await importExportFiles(api, files, range));
       onImported();
     } catch (err) {
       setError(errorMessage(err));
@@ -86,7 +87,8 @@ export function ExportDropCard({ onImported }: { onImported: () => void }) {
             </li>
           ))}
           <li className="text-muted-foreground">
-            {result.stats.inserted} new, {result.stats.updated} updated, {result.stats.unchanged} unchanged.
+            {result.stats.inserted} new, {result.stats.updated} updated, {result.stats.unchanged} unchanged
+            {result.outOfRange ? `, ${result.outOfRange} outside the dates` : ""}.
           </li>
         </ul>
       )}
