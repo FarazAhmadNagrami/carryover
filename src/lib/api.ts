@@ -4,7 +4,20 @@
  * and the IPC surface easy to audit.
  */
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { Conversation, ConversationSummary, DetectedProvider, JudgeVerdict, Message } from "@core/types";
+import type { DetectedApp } from "@core/apps/catalog";
+import type { LocalEndpoint } from "@core/providers/endpoint";
+import type {
+  Conversation,
+  ConversationSummary,
+  DetectedProvider,
+  JudgeVerdict,
+  Message,
+  Source,
+} from "@core/types";
+
+/** Local agent tools whose session folders Carryover can read. */
+export type SessionSource = Extract<Source, "claude-code" | "codex">;
+export type SettingKey = "consent" | "endpoints";
 
 export interface SessionFile {
   path: string;
@@ -47,9 +60,20 @@ export const api = {
 
   cancelRun: (runId: string) => invoke<boolean>("cancel_run", { runId }),
 
-  listClaudeCodeSessions: (force = false) => invoke<SessionFile[]>("list_claude_code_sessions", { force }),
-  readClaudeCodeSession: (path: string) => invoke<string>("read_claude_code_session", { path }),
-  markClaudeCodeImported: (files: [string, number][]) => invoke<void>("mark_claude_code_imported", { files }),
+  detectApps: () => invoke<DetectedApp[]>("detect_apps"),
+
+  listSessions: (source: SessionSource, force = false) => invoke<SessionFile[]>("list_sessions", { source, force }),
+  readSession: (source: SessionSource, path: string) => invoke<string>("read_session", { source, path }),
+  markSessionsImported: (files: [string, number][]) => invoke<void>("mark_sessions_imported", { files }),
+
+  async getSetting<T>(key: SettingKey): Promise<T | null> {
+    const raw = await invoke<string | null>("get_setting", { key });
+    return raw === null ? null : (JSON.parse(raw) as T);
+  },
+  setSetting: (key: Exclude<SettingKey, "endpoints">, value: unknown) =>
+    invoke<void>("set_setting", { key, value: JSON.stringify(value) }),
+  listEndpoints: () => invoke<LocalEndpoint[]>("list_endpoints"),
+  saveEndpoints: (endpoints: LocalEndpoint[]) => invoke<void>("save_endpoints", { endpoints }),
 
   saveConversations: (conversations: Conversation[]) => invoke<UpsertStats>("save_conversations", { conversations }),
   listConversations: () => invoke<ConversationSummary[]>("list_conversations"),

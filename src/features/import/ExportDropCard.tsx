@@ -1,90 +1,17 @@
-import { FileUp, FolderSearch, Upload } from "lucide-react";
+import { FileUp, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { SOURCE_COLORS } from "@core/graph/build";
-import { Button, Card, Spinner } from "@/components/ui";
+import { Card, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
 import { cn, errorMessage } from "@/lib/utils";
-import {
-  importClaudeCodeSessions,
-  importExportFiles,
-  type ClaudeCodeImportResult,
-  type ExportImportResult,
-} from "./importService";
-
-export function ImportPage({ onImported }: { onImported: () => void }) {
-  return (
-    <div className="mx-auto grid max-w-5xl gap-5 p-6 md:grid-cols-2">
-      <ClaudeCodeCard onImported={onImported} />
-      <ExportDropCard onImported={onImported} />
-      <p className="text-xs text-muted-foreground md:col-span-2">
-        Imports only read files on this computer. Nothing is uploaded. Re-importing is safe: conversations are matched by
-        their original id and only changed ones are updated.
-      </p>
-    </div>
-  );
-}
+import { importExportFiles, type ExportImportResult } from "./importService";
 
 function Dot({ color }: { color: string }) {
   return <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: color }} />;
 }
 
-function ClaudeCodeCard({ onImported }: { onImported: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState<[number, number] | null>(null);
-  const [result, setResult] = useState<ClaudeCodeImportResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const scan = async (force: boolean) => {
-    setBusy(true);
-    setError(null);
-    setResult(null);
-    setProgress(null);
-    try {
-      setResult(await importClaudeCodeSessions(api, { force, onProgress: (d, t) => setProgress([d, t]) }));
-      onImported();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Card className="space-y-3 p-5">
-      <h2 className="flex items-center gap-2 font-semibold">
-        <Dot color={SOURCE_COLORS["claude-code"]} /> Claude Code sessions
-      </h2>
-      <p className="text-sm text-muted-foreground">
-        Reads session files from <code className="text-xs">~/.claude/projects</code> directly. Only new or changed
-        sessions are read.
-      </p>
-      <div className="flex gap-2">
-        <Button onClick={() => scan(false)} disabled={busy}>
-          {busy ? <Spinner /> : <FolderSearch className="h-4 w-4" />} Scan sessions
-        </Button>
-        <Button variant="outline" onClick={() => scan(true)} disabled={busy}>
-          Re-import all
-        </Button>
-      </div>
-      {progress && busy && (
-        <progress className="w-full" value={progress[0]} max={progress[1]} aria-label="Import progress" />
-      )}
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      {result && (
-        <p className="text-sm" role="status">
-          {result.scanned === 0
-            ? "Everything is up to date."
-            : `Read ${result.scanned} file${result.scanned === 1 ? "" : "s"}: ${result.stats.inserted} new, ${result.stats.updated} updated` +
-              (result.empty ? `, ${result.empty} empty skipped` : "") +
-              (result.failed.length ? `, ${result.failed.length} failed` : "") +
-              "."}
-        </p>
-      )}
-    </Card>
-  );
-}
-
-function ExportDropCard({ onImported }: { onImported: () => void }) {
+/** Drop zone for official Claude / ChatGPT exports (.zip or conversations.json). */
+export function ExportDropCard({ onImported }: { onImported: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);

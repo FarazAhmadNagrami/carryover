@@ -14,14 +14,16 @@ side by side, and lets a judge model compare the answers.
                                 │ Tauri IPC (typed commands + streaming Channel)
 ┌───────────────────────────────▼────────────────────────────────────────────────┐
 │ core/ (pure TypeScript, no I/O)                                                │
-│ providers/  judge/  importers/  graph/  explain/  types.ts                      │
+│ apps/  providers/  judge/  importers/  graph/  explain/  types.ts               │
 └────────────────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────── Host: Rust (src-tauri/src/) ──────────────────────────┐
 │ commands.rs  – the IPC surface, input validation                              │
-│ providers.rs – detection + fixed CLI invocations                              │
+│ providers.rs – detection + fixed CLI invocations (claude, codex, gemini)       │
+│ apps.rs      – which AI apps are installed (files/PATH only, never launched)   │
+│ openai_compat.rs – user-added local servers (loopback only, SSE streaming)     │
 │ runner.rs    – spawn, stream stdout, timeout, cancel                          │
 │ ollama.rs    – local generation over HTTP (127.0.0.1)                          │
-│ claude_code.rs – read ~/.claude/projects (path-checked, read-only)             │
+│ sessions.rs  – Claude Code + Codex session folders (path-checked, slimmed)     │
 │ db.rs        – SQLite + migrations                                             │
 └────────────────────────────────────────────────────────────────────────────────┘
           %APPDATA%\dev.carryover.app\carryover.db (one local file)
@@ -55,6 +57,12 @@ and a future MCP server (V2) can reuse it.
    category) is declared only when both orderings agree; otherwise the result is
    "inconsistent". Scores are averaged across both passes.
 
+### First run and setup
+A versioned consent screen is shown once (stored in `settings`). The setup
+screen combines `detect_apps` (what's installed), `detect_providers` (what can
+answer prompts) and conversation counts, via `core/apps/catalog.ts`, into four
+groups: ready, needs sign-in, not installed, and found but unsupported. See ADR 0004.
+
 ### Import
 * **Claude Code:** the host lists `~/.claude/projects/*/*.jsonl` with mtimes and
   only returns files that changed since the last import. TypeScript parses them
@@ -85,8 +93,9 @@ explanation is shown under the quote and saved.
 * The Tauri capability grants only `core:default`; there is no shell, fs or
   http plugin. The CSP allows only same-origin resources and IPC.
 
-## Data model (SQLite, migration v1)
-`conversations` (unique `source, external_id`) → `messages`;
+## Data model (SQLite, migration v2)
+`conversations` (unique `source, external_id`; sources claude, chatgpt, claude-code, codex) → `messages`;
+`settings` (whitelisted keys: consent, endpoints);
 `import_files` (path → mtime);
 `comparisons` → `responses` → `explanations`; `comparisons` → `verdicts`.
 Migrations are append-only and tracked with `PRAGMA user_version`. A database

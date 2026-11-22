@@ -1,29 +1,54 @@
-import { Network, Scale, Upload } from "lucide-react";
-import { useState } from "react";
+import { LayoutGrid, Network, Scale } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Spinner } from "@/components/ui";
+import { api, isTauri } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { isTauri } from "@/lib/api";
 import { ComparePage } from "./features/compare/ComparePage";
 import { GraphPage } from "./features/graph/GraphPage";
-import { ImportPage } from "./features/import/ImportPage";
 import { useProviders } from "./features/providers/useProviders";
+import { ConsentScreen, hasValidConsent, type Consent } from "./features/setup/ConsentScreen";
+import { SetupPage } from "./features/setup/SetupPage";
 
 const TABS = [
   { id: "compare", label: "Compare", icon: Scale },
   { id: "graph", label: "Memory graph", icon: Network },
-  { id: "import", label: "Import", icon: Upload },
+  { id: "apps", label: "Apps & import", icon: LayoutGrid },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("compare");
   const [dataVersion, setDataVersion] = useState(0);
+  const [consent, setConsent] = useState<Consent | null | undefined>(undefined);
   const { providers, loading, error, refresh } = useProviders();
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    api.getSetting<Consent>("consent").then(setConsent, () => setConsent(null));
+  }, []);
 
   if (!isTauri()) {
     return (
       <p className="p-6 text-sm">
         Carryover runs as a desktop app. Start it with <code>pnpm tauri dev</code>.
       </p>
+    );
+  }
+  if (consent === undefined) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Spinner />
+      </div>
+    );
+  }
+  if (!hasValidConsent(consent)) {
+    return (
+      <ConsentScreen
+        onAccepted={(c) => {
+          setConsent(c);
+          setTab("apps"); // first run: show what was found and what to import
+        }}
+      />
     );
   }
 
@@ -53,8 +78,15 @@ export default function App() {
         {tab === "compare" && (
           <ComparePage providers={providers} providersLoading={loading} onRefreshProviders={refresh} />
         )}
-        {tab === "graph" && <GraphPage refreshKey={dataVersion} onGoImport={() => setTab("import")} />}
-        {tab === "import" && <ImportPage onImported={() => setDataVersion((v) => v + 1)} />}
+        {tab === "graph" && <GraphPage refreshKey={dataVersion} onGoImport={() => setTab("apps")} />}
+        {tab === "apps" && (
+          <SetupPage
+            providers={providers}
+            refreshProviders={refresh}
+            dataVersion={dataVersion}
+            onImported={() => setDataVersion((v) => v + 1)}
+          />
+        )}
       </main>
     </div>
   );

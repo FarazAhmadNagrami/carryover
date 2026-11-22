@@ -1,11 +1,12 @@
 import { importFiles, type ImportResult, type InputFile } from "@core/importers/importFiles";
 import { parseClaudeCodeSession } from "@core/importers/claudeCode";
+import { parseCodexSession } from "@core/importers/codex";
 import type { Conversation } from "@core/types";
-import type { Api, UpsertStats } from "@/lib/api";
+import type { Api, SessionSource, UpsertStats } from "@/lib/api";
 
 type ImportApi = Pick<
   Api,
-  "listClaudeCodeSessions" | "readClaudeCodeSession" | "markClaudeCodeImported" | "saveConversations"
+  "listSessions" | "readSession" | "markSessionsImported" | "saveConversations"
 >;
 
 const BATCH = 40;
@@ -25,7 +26,12 @@ async function saveInBatches(api: ImportApi, convs: Conversation[]): Promise<Ups
   return stats;
 }
 
-export interface ClaudeCodeImportResult {
+const PARSERS: Record<SessionSource, (jsonl: string, fallbackId: string) => Conversation | null> = {
+  "claude-code": parseClaudeCodeSession,
+  codex: parseCodexSession,
+};
+
+export interface SessionImportResult {
   scanned: number;
   /** Files with no real prompt (e.g. aborted sessions). */
   empty: number;
@@ -34,15 +40,17 @@ export interface ClaudeCodeImportResult {
 }
 
 /**
- * Import Claude Code sessions straight from ~/.claude/projects. Only files
- * that changed since the last import are read, unless `force` is set.
+ * Import a local agent tool's sessions (Claude Code or Codex) straight from
+ * disk. Only files that changed since the last import are read, unless `force`.
  */
-export async function importClaudeCodeSessions(
+export async function importLocalSessions(
   api: ImportApi,
+  source: SessionSource,
   { force = false, onProgress }: { force?: boolean; onProgress?: (done: number, total: number) => void } = {},
-): Promise<ClaudeCodeImportResult> {
-  const files = await api.listClaudeCodeSessions(force);
-  const result: ClaudeCodeImportResult = { scanned: files.length, empty: 0, failed: [], stats: emptyStats() };
+): Promise<SessionImportResult> {
+  const parse = PARSERS[source];
+  const files = await api.listSessions(source, force);
+  const result: SessionImportResult = { scanned: files.length, empty: 0, failed: [], stats: emptyStats() };
 
   for (let i = 0; i < files.length; i += BATCH) {
     const batch = files.slice(i, i + BATCH);
@@ -50,9 +58,9 @@ export async function importClaudeCodeSessions(
     const ok: [string, number][] = [];
     for (const f of batch) {
       try {
-        const text = await api.readClaudeCodeSession(f.path);
+        const text = await api.readSession(source, f.path);
         const id = f.path.replace(/^.*[\\/]/, "").replace(/\.jsonl$/i, "");
-        const conv = parseClaudeCodeSession(text, id);
+        const conv = parse(text, id);
         if (conv) convs.push(conv);
         else result.empty++;
         ok.push([f.path, f.mtimeMs]);
@@ -62,7 +70,7 @@ export async function importClaudeCodeSessions(
     }
     result.stats = addStats(result.stats, await saveInBatches(api, convs));
     // Only remember files once their conversations are safely stored.
-    await api.markClaudeCodeImported(ok);
+    await api.markSessionsImported(ok);
     onProgress?.(Math.min(i + BATCH, files.length), files.length);
   }
   return result;

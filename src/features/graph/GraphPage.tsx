@@ -98,7 +98,7 @@ export function GraphPage({ refreshKey, onGoImport }: { refreshKey: number; onGo
       <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
         <p className="text-lg font-medium">Your memory graph is empty</p>
         <p className="max-w-sm text-sm text-muted-foreground">
-          Import Claude Code sessions or a Claude / ChatGPT export to see your conversations here.
+          Import your Claude Code or Codex sessions, or a Claude / ChatGPT export, to see your conversations here.
         </p>
         <Button onClick={onGoImport}>Import chats</Button>
       </div>
@@ -126,7 +126,7 @@ export function GraphPage({ refreshKey, onGoImport }: { refreshKey: number; onGo
               </button>
             ))}
           </div>
-          {(Object.keys(SOURCE_COLORS) as Source[]).map((s) => (
+          {(Object.keys(SOURCE_COLORS) as Source[]).filter((s) => counts(s) > 0).map((s) => (
             <button
               key={s}
               onClick={() => setHidden((h) => (h.includes(s) ? h.filter((x) => x !== s) : [...h, s]))}
