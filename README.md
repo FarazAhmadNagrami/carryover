@@ -9,7 +9,7 @@ Carryover is a local-first desktop app that:
 - uses a **judge model** to compare the answers fairly (anonymized, run twice with the order swapped),
 - lets you **select any line of an answer and get it explained**.
 
-It doesn't need paid API keys. Carryover uses the CLIs you already have (`claude`, `codex`, `gemini`), local models through [Ollama](https://ollama.com), and any OpenAI-compatible server on your machine, including your own fine-tuned models. Everything is stored locally in SQLite. The only time data leaves your machine is when you send a prompt to a cloud model, and every model is labelled **Local** or **Cloud** so you know which.
+It doesn't need paid API keys. Carryover uses the CLIs you already have (`claude`, `codex`, `gemini`), local models through [Ollama](https://ollama.com), and any OpenAI-compatible server on your machine, including your own fine-tuned models. Everything is stored locally in SQLite. The only time data leaves your machine is when you send a prompt to an online app; Carryover names the company it goes to before you send, and on-device models are marked **Local**.
 
 > Status: **Version 1** (core). See the [roadmap](#roadmap).
 
@@ -20,7 +20,7 @@ It doesn't need paid API keys. Carryover uses the CLIs you already have (`claude
 | **First-run setup** | A one-time privacy notice, then every AI app on your computer grouped as ready, needs sign-in, not installed, or found but not supported yet, with copy and run buttons for install and sign-in commands (asks first, opens a visible terminal). |
 | **Model detection** | Claude (Claude Code CLI), ChatGPT (Codex CLI), Gemini CLI, Ollama models and your own local endpoints. Missing tools are greyed out ("Not set up on your system"). |
 | **Side-by-side compare** | Parallel runs, streaming output, per-model stop, timings. |
-| **Judge** | Pick any available model as judge. Answers are shown as *Model A / Model B*, judged twice with the order swapped. A verdict is shown only when both passes agree. Scores and one-line reasons for accuracy, reasoning, completeness and clarity. |
+| **Judge** | Pick any available model as judge, choose what it scores (accuracy, reasoning, code quality, safety… or your own criteria) and add notes. Answers are shown as *Model A / Model B*, judged twice with the order swapped, and a verdict is shown only when both passes agree. |
 | **Import** | Choose which apps to import: Claude Code sessions, Codex chats (CLI, IDE and desktop app) and Antigravity summaries are read from disk (incremental); Claude and ChatGPT come from their official data exports (drop the `.zip`). |
 | **Memory graph** | Session view (with project trails) and tool view, showing only apps you imported. Claude = orange, ChatGPT = green, Claude Code = blue, Codex = violet. Click a node to read the chat. |
 | **Explain this line** | Select text in an answer, click **Explain**; the quote and its explanation appear below. |
@@ -44,6 +44,8 @@ ollama pull llama3.2   # fully local
 ```
 
 ## Development
+
+`pnpm dev` opened in a normal browser runs a **preview with sample data** (no desktop host needed), handy for UI work and screenshots.
 
 ```bash
 pnpm test         # Vitest: core logic + React components

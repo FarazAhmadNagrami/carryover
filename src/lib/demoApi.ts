@@ -1,0 +1,155 @@
+/**
+ * In-memory stand-in for the desktop host, used only in the browser preview
+ * (see `isDemo` in api.ts). Data is made up; nothing is read from disk.
+ */
+import type { DetectedApp } from "@core/apps/catalog";
+import { defaultCriteria } from "@core/judge/criteria";
+import type { LocalEndpoint } from "@core/providers/endpoint";
+import type { Conversation, ConversationSummary, DetectedProvider, Message, Source } from "@core/types";
+import type { Api, SessionSource, UpsertStats } from "./api";
+
+const TOPICS = [
+  "Repository overview",
+  "SQLite migrations in Rust",
+  "Fix flaky login test",
+  "React version upgrade",
+  "SSO with JWT",
+  "Rate limiting the API",
+  "Cricket stats notebook",
+  "PHP vulnerability check",
+  "Design tokens for dark mode",
+  "Kubernetes ingress setup",
+  "Explain monads simply",
+  "Trip plan for Lisbon",
+];
+
+function makeConversations(): ConversationSummary[] {
+  const plan: [Source, number][] = [
+    ["claude-code", 26],
+    ["codex", 18],
+    ["chatgpt", 12],
+    ["claude", 8],
+    ["antigravity", 5],
+  ];
+  const out: ConversationSummary[] = [];
+  let id = 1;
+  for (const [source, n] of plan) {
+    for (let i = 0; i < n; i++, id++) {
+      const day = String(1 + ((id * 7) % 28)).padStart(2, "0");
+      const month = String(7 + (id % 5)).padStart(2, "0");
+      const when = `2026-${month}-${day}T10:00:00.000Z`;
+      out.push({
+        id,
+        source,
+        externalId: `demo-${id}`,
+        title: `${TOPICS[id % TOPICS.length]}${i > TOPICS.length ? ` (${i})` : ""}`,
+        project: source === "claude-code" || source === "codex" ? `C:/dev/project-${id % 4}` : undefined,
+        createdAt: when,
+        updatedAt: when,
+        messageCount: 4 + ((id * 13) % 300),
+      });
+    }
+  }
+  return out;
+}
+
+let conversations = makeConversations();
+let endpoints: LocalEndpoint[] = [];
+const settings: Record<string, string> = { consent: JSON.stringify({ version: 1, acceptedAt: "demo" }) };
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Judge prompts get valid judge JSON back; everything else gets a canned answer. */
+function fakeReply(providerId: string, prompt: string): string {
+  if (prompt.includes("You are an impartial judge")) {
+    const ids = [...prompt.matchAll(/^- "([a-z0-9-]+)"/gm)].map((m) => m[1]!);
+    const keys = ids.length ? ids : defaultCriteria().map((c) => c.id);
+    // Prefer whichever answer mentions "trade-offs", so the verdict is consistent across the swap.
+    const a = prompt.slice(prompt.indexOf("## Model A"), prompt.indexOf("## Model B"));
+    const aBetter = a.includes("trade-offs");
+    const c = {
+      a: aBetter ? 8 : 6,
+      b: aBetter ? 6 : 8,
+      reason: aBetter ? "Model A explains the trade-offs." : "Model B explains the trade-offs.",
+    };
+    return JSON.stringify({
+      categories: Object.fromEntries(keys.map((k) => [k, c])),
+      winner: aBetter ? "A" : "B",
+      summary: "",
+    });
+  }
+  if (prompt.includes("Selected line to explain"))
+    return "In plain words: this line means the answer is choosing the simpler option first.";
+  return providerId === "codex-cli"
+    ? "Short answer: use a token bucket per user and return 429 when it's empty."
+    : "Use a token bucket per user. It allows short bursts while keeping the average rate fixed; the trade-offs are memory per user and clock skew across servers.";
+}
+
+export const demoApi: Api = {
+  detectProviders: async () =>
+    [
+      { id: "claude-cli", kind: "claude-cli", version: "2.1.185", status: { state: "ready" } },
+      { id: "codex-cli", kind: "codex-cli", version: "0.147.0", status: { state: "ready" } },
+      { id: "gemini-cli", kind: "gemini-cli", status: { state: "missing" } },
+      { id: "ollama", kind: "ollama", status: { state: "missing" } },
+      ...endpoints.map((e): DetectedProvider => ({
+        id: e.id,
+        kind: "openai-compat",
+        name: e.name,
+        model: e.model,
+        status: { state: "ready" },
+      })),
+    ] satisfies DetectedProvider[],
+
+  async runPrompt(providerId, prompt, opts = {}) {
+    const reply = fakeReply(providerId, prompt);
+    for (const word of reply.split(/(?<= )/)) {
+      await wait(15);
+      opts.onChunk?.(word);
+    }
+    return reply;
+  },
+  cancelRun: async () => true,
+
+  detectApps: async () =>
+    [
+      { id: "claude-code", installed: true, sessions: 26 },
+      { id: "codex", installed: true, sessions: 44 },
+      { id: "antigravity", installed: true, sessions: 5 },
+      { id: "claude-app", installed: true },
+      { id: "kimi-code", installed: true },
+    ] satisfies DetectedApp[],
+  listSessions: async (_source: SessionSource) => [],
+  readSession: async () => "",
+  markSessionsImported: async () => {},
+
+  async getSetting<T>(key: string) {
+    return key in settings ? (JSON.parse(settings[key]!) as T) : null;
+  },
+  setSetting: async (key, value) => {
+    settings[key] = JSON.stringify(value);
+  },
+  listEndpoints: async () => endpoints,
+  saveEndpoints: async (next) => {
+    endpoints = next;
+  },
+  runSetupStep: async (appId, step) => `${appId}:${step} (demo: nothing runs)`,
+
+  saveConversations: async (convs: Conversation[]): Promise<UpsertStats> => {
+    let nextId = Math.max(0, ...conversations.map((c) => c.id)) + 1;
+    conversations = [
+      ...conversations,
+      ...convs.map(({ messages, ...c }) => ({ ...c, id: nextId++, messageCount: messages.length })),
+    ];
+    return { inserted: convs.length, updated: 0, unchanged: 0 };
+  },
+  listConversations: async () => conversations,
+  getMessages: async (id): Promise<Message[]> => [
+    { role: "user", content: `Demo question for conversation #${id}` },
+    { role: "assistant", content: "Demo answer. In the desktop app this shows the real imported chat." },
+  ],
+
+  saveComparison: async (_prompt, responses) => ({ comparisonId: 1, responseIds: responses.map((_, i) => i + 1) }),
+  saveVerdict: async () => 1,
+  saveExplanation: async () => 1,
+};

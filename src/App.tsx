@@ -1,7 +1,7 @@
 import { LayoutGrid, Network, Scale } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Spinner } from "@/components/ui";
-import { api, isTauri } from "@/lib/api";
+import { api, isDemo, isTauri } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { ComparePage } from "./features/compare/ComparePage";
 import { GraphPage } from "./features/graph/GraphPage";
@@ -23,11 +23,11 @@ export default function App() {
   const { providers, loading, error, refresh } = useProviders();
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isTauri() && !isDemo()) return;
     api.getSetting<Consent>("consent").then(setConsent, () => setConsent(null));
   }, []);
 
-  if (!isTauri()) {
+  if (!isTauri() && !isDemo()) {
     return (
       <p className="p-6 text-sm">
         Carryover runs as a desktop app. Start it with <code>pnpm tauri dev</code>.
@@ -71,7 +71,9 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <span className="ml-auto text-xs text-muted-foreground">All data stays on this computer.</span>
+        <span className="ml-auto text-xs text-muted-foreground">
+          {isDemo() ? "Browser preview with sample data" : "All data stays on this computer."}
+        </span>
       </header>
       {error && <p className="bg-red-500/10 px-6 py-2 text-sm text-destructive">Model detection failed: {error}</p>}
       <main className="min-h-0 flex-1 overflow-auto">

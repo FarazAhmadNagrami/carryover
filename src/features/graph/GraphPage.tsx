@@ -126,20 +126,22 @@ export function GraphPage({ refreshKey, onGoImport }: { refreshKey: number; onGo
               </button>
             ))}
           </div>
-          {(Object.keys(SOURCE_COLORS) as Source[]).filter((s) => counts(s) > 0).map((s) => (
-            <button
-              key={s}
-              onClick={() => setHidden((h) => (h.includes(s) ? h.filter((x) => x !== s) : [...h, s]))}
-              aria-pressed={!hidden.includes(s)}
-              className={cn(
-                "flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs",
-                hidden.includes(s) && "opacity-40",
-              )}
-            >
-              <span className="h-2 w-2 rounded-full" style={{ background: SOURCE_COLORS[s] }} />
-              {SOURCE_LABELS[s]} · {counts(s)}
-            </button>
-          ))}
+          {(Object.keys(SOURCE_COLORS) as Source[])
+            .filter((s) => counts(s) > 0)
+            .map((s) => (
+              <button
+                key={s}
+                onClick={() => setHidden((h) => (h.includes(s) ? h.filter((x) => x !== s) : [...h, s]))}
+                aria-pressed={!hidden.includes(s)}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs",
+                  hidden.includes(s) && "opacity-40",
+                )}
+              >
+                <span className="h-2 w-2 rounded-full" style={{ background: SOURCE_COLORS[s] }} />
+                {SOURCE_LABELS[s]} · {counts(s)}
+              </button>
+            ))}
         </div>
         <ReactFlow
           nodes={nodes}
@@ -148,6 +150,14 @@ export function GraphPage({ refreshKey, onGoImport }: { refreshKey: number; onGo
           onNodeClick={(_, n) => n.data.g.conversationId !== undefined && setOpenId(n.data.g.conversationId)}
           fitView
           minZoom={0.05}
+          maxZoom={2.5}
+          // Touchpad conventions: two-finger scroll pans, pinch zooms (arrives as
+          // ctrl+wheel), click-drag pans. Mouse users zoom with ctrl+wheel or the buttons.
+          panOnScroll
+          zoomOnScroll={false}
+          zoomOnPinch
+          panOnDrag
+          zoomOnDoubleClick
         >
           <Background gap={24} />
           <Controls showInteractive={false} />

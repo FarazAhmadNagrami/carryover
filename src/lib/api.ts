@@ -4,6 +4,7 @@
  * and the IPC surface easy to audit.
  */
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { demoApi } from "./demoApi";
 import type { DetectedApp, SetupStep } from "@core/apps/catalog";
 import type { LocalEndpoint } from "@core/providers/endpoint";
 import type { Conversation, ConversationSummary, DetectedProvider, JudgeVerdict, Message, Source } from "@core/types";
@@ -36,7 +37,14 @@ type RunEvent = { type: "chunk"; text: string };
 
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-export const api = {
+/**
+ * Browser preview (`pnpm dev` opened in a normal browser): sample data instead
+ * of the desktop host, for UI work, screenshots and end-to-end tests.
+ * `import.meta.env.DEV` is false in release builds, so this is compiled out.
+ */
+export const isDemo = () => import.meta.env.DEV && !isTauri();
+
+const tauriApi = {
   detectProviders: () => invoke<DetectedProvider[]>("detect_providers"),
 
   /** Run a prompt; `onChunk` receives streamed text. Resolves with the full reply. */
@@ -82,4 +90,8 @@ export const api = {
     invoke<number>("save_explanation", { responseId, providerId, quote, answer }),
 };
 
-export type Api = typeof api;
+export type Api = typeof tauriApi;
+
+// `import.meta.env.DEV` must appear literally here so release builds fold it
+// to `false` and drop the demo module entirely.
+export const api: Api = import.meta.env.DEV && !isTauri() ? demoApi : tauriApi;
