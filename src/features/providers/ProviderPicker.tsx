@@ -1,17 +1,18 @@
-import { Cloud, HardDrive, RefreshCw } from "lucide-react";
+import { HardDrive, RefreshCw } from "lucide-react";
 import { isAvailable, unavailableReason } from "@core/providers/registry";
 import type { ProviderInfo } from "@core/types";
 import { Badge, Button, Spinner } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
+/**
+ * Only on-device models get a badge. Online apps are identified by name and
+ * vendor; where a prompt goes is spelled out next to the Send / Judge buttons.
+ */
 export function LocalityBadge({ provider }: { provider: Pick<ProviderInfo, "locality" | "vendor"> }) {
-  return provider.locality === "local" ? (
+  if (provider.locality !== "local") return null;
+  return (
     <Badge variant="local" title="Runs on this computer. Nothing is sent anywhere.">
       <HardDrive className="h-3 w-3" aria-hidden /> Local
-    </Badge>
-  ) : (
-    <Badge variant="cloud" title={`Your prompt is sent to ${provider.vendor}.`}>
-      <Cloud className="h-3 w-3" aria-hidden /> Cloud
     </Badge>
   );
 }

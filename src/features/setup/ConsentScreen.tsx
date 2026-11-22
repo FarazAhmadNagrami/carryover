@@ -1,4 +1,4 @@
-import { Cloud, HardDrive, Scale, ShieldCheck } from "lucide-react";
+import { Globe, HardDrive, Scale, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { Button, Card } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -21,9 +21,9 @@ const POINTS = [
     body: "Imported chats, comparisons and settings are stored in a local database. Carryover has no server and no account.",
   },
   {
-    icon: Cloud,
-    title: "Cloud models see what you send them",
-    body: "When you pick a model marked Cloud (Claude, ChatGPT, Gemini), that prompt goes to that company under their terms and your plan. Models marked Local never leave this computer.",
+    icon: Globe,
+    title: "Online apps see what you send them",
+    body: "When you send a prompt to Claude Code, Codex or Gemini CLI, it goes to Anthropic, OpenAI or Google under their terms and your plan. Models marked Local never leave this computer.",
   },
   {
     icon: Scale,

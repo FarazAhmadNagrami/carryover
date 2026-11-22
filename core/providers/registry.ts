@@ -7,9 +7,10 @@ interface KindMeta {
 }
 
 const KIND_META: Record<ProviderKind, KindMeta> = {
-  "claude-cli": { label: "Claude", vendor: "Anthropic · via Claude Code CLI", locality: "cloud" },
-  "codex-cli": { label: "ChatGPT", vendor: "OpenAI · via Codex CLI", locality: "cloud" },
-  "gemini-cli": { label: "Gemini", vendor: "Google · via Gemini CLI", locality: "cloud" },
+  // Labels are the app the user installed; the vendor says whose servers answer.
+  "claude-cli": { label: "Claude Code", vendor: "Anthropic", locality: "cloud" },
+  "codex-cli": { label: "Codex", vendor: "OpenAI", locality: "cloud" },
+  "gemini-cli": { label: "Gemini CLI", vendor: "Google", locality: "cloud" },
   ollama: { label: "Ollama", vendor: "Ollama (on this computer)", locality: "local" },
   "openai-compat": { label: "Local endpoint", vendor: "Your local server", locality: "local" },
 };

@@ -19,20 +19,22 @@ describe("ProviderPicker", () => {
 
   it("shows why an installed CLI is unavailable", () => {
     render(<ProviderPicker providers={providers} selected={[]} onToggle={() => {}} />);
-    expect(screen.getByRole("checkbox", { name: /Claude/ })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: /Claude Code/ })).toBeDisabled();
     expect(screen.getByText("Run `claude auth login`")).toBeInTheDocument();
   });
 
-  it("labels cloud and local providers", () => {
+  it("names providers by app and marks only on-device ones", () => {
     render(<ProviderPicker providers={providers} selected={[]} onToggle={() => {}} />);
-    expect(screen.getAllByText("Cloud")).toHaveLength(3);
-    expect(screen.getAllByText("Local")).toHaveLength(1);
+    expect(screen.queryByText("Cloud")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Local")).toHaveLength(1); // Ollama
+    expect(screen.getByText("Claude Code")).toBeInTheDocument();
+    expect(screen.getByText("Codex")).toBeInTheDocument();
   });
 
   it("toggles available providers", async () => {
     const onToggle = vi.fn();
     render(<ProviderPicker providers={providers} selected={[]} onToggle={onToggle} />);
-    await userEvent.click(screen.getByRole("checkbox", { name: /ChatGPT/ }));
+    await userEvent.click(screen.getByRole("checkbox", { name: /Codex/ }));
     expect(onToggle).toHaveBeenCalledWith("codex-cli");
   });
 });

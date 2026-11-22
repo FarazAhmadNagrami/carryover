@@ -34,7 +34,6 @@ const badgeVariants = cva("inline-flex items-center gap-1 rounded-full px-2 py-0
     variant: {
       default: "bg-muted text-muted-foreground",
       local: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-      cloud: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
       warning: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
       destructive: "bg-red-500/15 text-red-700 dark:text-red-300",
     },
@@ -73,7 +72,10 @@ export function Spinner({ className }: { className?: string }) {
     <span
       role="status"
       aria-label="Loading"
-      className={cn("inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-r-transparent", className)}
+      className={cn(
+        "inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-r-transparent",
+        className,
+      )}
     />
   );
 }
