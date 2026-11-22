@@ -5,6 +5,7 @@ import { api, isDemo, isTauri } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { ComparePage } from "./features/compare/ComparePage";
 import { GraphPage } from "./features/graph/GraphPage";
+import { useAutoSync, useAutoSyncSetting } from "./features/import/useAutoSync";
 import { useProviders } from "./features/providers/useProviders";
 import { ConsentScreen, hasValidConsent, type Consent } from "./features/setup/ConsentScreen";
 import { SetupPage } from "./features/setup/SetupPage";
@@ -21,6 +22,17 @@ export default function App() {
   const [dataVersion, setDataVersion] = useState(0);
   const [consent, setConsent] = useState<Consent | null | undefined>(undefined);
   const { providers, loading, error, refresh } = useProviders();
+  const autoSync = useAutoSyncSetting();
+  const [toast, setToast] = useState<string | null>(null);
+  useAutoSync(autoSync.enabled, (message) => {
+    setDataVersion((v) => v + 1);
+    setToast(message);
+  });
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   useEffect(() => {
     if (!isTauri() && !isDemo()) return;
@@ -71,8 +83,8 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <span className="ml-auto text-xs text-muted-foreground">
-          {isDemo() ? "Browser preview with sample data" : "All data stays on this computer."}
+        <span className="ml-auto text-xs text-muted-foreground" role="status">
+          {toast ?? (isDemo() ? "Browser preview with sample data" : "All data stays on this computer.")}
         </span>
       </header>
       {error && <p className="bg-red-500/10 px-6 py-2 text-sm text-destructive">Model detection failed: {error}</p>}
@@ -87,6 +99,8 @@ export default function App() {
             refreshProviders={refresh}
             dataVersion={dataVersion}
             onImported={() => setDataVersion((v) => v + 1)}
+            autoSync={autoSync.enabled}
+            onAutoSyncChange={autoSync.toggle}
           />
         )}
       </main>

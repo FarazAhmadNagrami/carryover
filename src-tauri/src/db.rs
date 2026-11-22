@@ -130,7 +130,7 @@ const MIGRATIONS: &[&str] = &[
 pub const SOURCES: [&str; 5] = ["claude", "chatgpt", "claude-code", "codex", "antigravity"];
 
 /// Settings the UI may read and write. Anything else is rejected.
-pub const SETTING_KEYS: [&str; 2] = ["consent", "endpoints"];
+pub const SETTING_KEYS: [&str; 3] = ["consent", "endpoints", "autoSync"];
 
 // ------------------------------------------------------------------ DTOs
 // Field names match core/types.ts via camelCase.

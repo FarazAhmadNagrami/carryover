@@ -134,6 +134,10 @@ export const demoApi: Api = {
     endpoints = next;
   },
   runSetupStep: async (appId, step) => `${appId}:${step} (demo: nothing runs)`,
+  setAutoSync: async (enabled) => {
+    settings.autoSync = JSON.stringify({ enabled });
+  },
+  onSourcesChanged: async () => () => {},
 
   saveConversations: async (convs: Conversation[]): Promise<UpsertStats> => {
     let nextId = Math.max(0, ...conversations.map((c) => c.id)) + 1;

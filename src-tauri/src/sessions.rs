@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use crate::error::{AppError, AppResult};
 use crate::stores;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SessionSource {
     ClaudeCode,

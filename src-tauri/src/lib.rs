@@ -12,11 +12,12 @@ mod runner;
 mod sessions;
 mod setup;
 mod stores;
+mod watcher;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use commands::AppState;
 
@@ -29,13 +30,29 @@ pub fn run() {
             let sandbox_dir = paths.app_cache_dir()?.join("sandbox");
             std::fs::create_dir_all(&sandbox_dir)?;
             let db = db::Db::open(&data_dir.join("carryover.db"))?;
+            let auto_sync_on = db
+                .get_setting("autoSync")
+                .ok()
+                .flatten()
+                .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
+                .and_then(|v| v.get("enabled").and_then(|e| e.as_bool()))
+                .unwrap_or(false);
             app.manage(AppState {
                 db: Mutex::new(db),
                 runs: Mutex::new(HashMap::new()),
                 http: reqwest::Client::new(),
                 sandbox_dir,
                 home: paths.home_dir()?,
+                auto_sync: Mutex::new(None),
             });
+            if auto_sync_on {
+                let handle = app.handle().clone();
+                let state = app.state::<AppState>();
+                let watcher = watcher::start(state.home.clone(), move |src| {
+                    let _ = handle.emit("sources-changed", src);
+                });
+                *state.auto_sync.lock().unwrap_or_else(|e| e.into_inner()) = watcher.ok();
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -51,6 +68,7 @@ pub fn run() {
             commands::save_endpoints,
             commands::list_endpoints,
             commands::run_setup_step,
+            commands::set_auto_sync,
             commands::save_conversations,
             commands::list_conversations,
             commands::get_messages,

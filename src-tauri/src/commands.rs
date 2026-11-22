@@ -29,6 +29,8 @@ pub struct AppState {
     /// Empty directory CLIs run in, so they never see a real project.
     pub sandbox_dir: PathBuf,
     pub home: PathBuf,
+    /// Running folder watcher while auto-sync is on.
+    pub auto_sync: Mutex<Option<crate::watcher::AutoSync>>,
 }
 
 impl AppState {
@@ -231,6 +233,31 @@ pub fn save_endpoints(state: State<'_, AppState>, endpoints: Vec<Endpoint>) -> A
     state
         .db()
         .set_setting("endpoints", &serde_json::to_string(&endpoints)?)
+}
+
+/// Turn auto-sync on or off and remember the choice. While on, the host emits
+/// `sources-changed` (payload: the source) after an app's chats change and go quiet.
+#[tauri::command]
+pub fn set_auto_sync(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> AppResult<()> {
+    use tauri::Emitter;
+    let mut slot = state.auto_sync.lock().unwrap_or_else(|e| e.into_inner());
+    if enabled && slot.is_none() {
+        let watcher = crate::watcher::start(state.home.clone(), move |src| {
+            let _ = app.emit("sources-changed", src);
+        })
+        .map_err(|e| AppError::Provider(format!("could not watch chat folders: {e}")))?;
+        *slot = Some(watcher);
+    } else if !enabled {
+        *slot = None; // dropping the watcher stops it
+    }
+    state.db().set_setting(
+        "autoSync",
+        &serde_json::json!({ "enabled": enabled }).to_string(),
+    )
 }
 
 /// Open a terminal running an allow-listed install / sign-in command.

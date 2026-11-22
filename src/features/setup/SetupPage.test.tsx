@@ -54,7 +54,16 @@ const providers = buildProviderList([
 
 function renderSetup() {
   const onImported = vi.fn();
-  render(<SetupPage providers={providers} refreshProviders={async () => {}} dataVersion={0} onImported={onImported} />);
+  render(
+    <SetupPage
+      providers={providers}
+      refreshProviders={async () => {}}
+      dataVersion={0}
+      onImported={onImported}
+      autoSync={false}
+      onAutoSyncChange={async () => {}}
+    />,
+  );
   return { onImported };
 }
 
@@ -104,9 +113,35 @@ describe("SetupPage", () => {
     await userEvent.click(within(picker).getByRole("button", { name: "Import selected" }));
 
     expect(importLocalSessions).toHaveBeenCalledTimes(1);
-    expect(importLocalSessions).toHaveBeenCalledWith(expect.anything(), "claude-code");
+    expect(importLocalSessions).toHaveBeenCalledWith(expect.anything(), "claude-code", { range: {} });
     expect(await within(picker).findByText(/Claude Code: 26 new/)).toBeInTheDocument();
     expect(onImported).toHaveBeenCalled();
+  });
+
+  it("passes the chosen date range to the import", async () => {
+    renderSetup();
+    const picker = await screen.findByRole("region", { name: "Import history" });
+    await userEvent.type(within(picker).getByLabelText("From date"), "2026-10-01");
+    await userEvent.click(within(picker).getByRole("button", { name: "Import selected" }));
+    expect(importLocalSessions).toHaveBeenCalledWith(expect.anything(), "claude-code", {
+      range: { since: new Date("2026-10-01T00:00:00").toISOString(), until: undefined },
+    });
+  });
+
+  it("toggles auto-sync", async () => {
+    const onAutoSyncChange = vi.fn(async () => {});
+    render(
+      <SetupPage
+        providers={providers}
+        refreshProviders={async () => {}}
+        dataVersion={0}
+        onImported={() => {}}
+        autoSync={false}
+        onAutoSyncChange={onAutoSyncChange}
+      />,
+    );
+    await userEvent.click(await screen.findByRole("checkbox", { name: /Keep imported apps in sync/ }));
+    expect(onAutoSyncChange).toHaveBeenCalledWith(true);
   });
 
   it("asks before running a setup command, and runs nothing on cancel", async () => {

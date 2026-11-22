@@ -4,6 +4,7 @@
  * and the IPC surface easy to audit.
  */
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { demoApi } from "./demoApi";
 import type { DetectedApp, SetupStep } from "@core/apps/catalog";
 import type { LocalEndpoint } from "@core/providers/endpoint";
@@ -11,7 +12,7 @@ import type { Conversation, ConversationSummary, DetectedProvider, JudgeVerdict,
 
 /** Local agent tools whose session folders Carryover can read. */
 export type SessionSource = Extract<Source, "claude-code" | "codex" | "antigravity">;
-export type SettingKey = "consent" | "endpoints";
+export type SettingKey = "consent" | "endpoints" | "autoSync";
 
 export interface SessionFile {
   path: string;
@@ -71,10 +72,15 @@ const tauriApi = {
     const raw = await invoke<string | null>("get_setting", { key });
     return raw === null ? null : (JSON.parse(raw) as T);
   },
-  setSetting: (key: Exclude<SettingKey, "endpoints">, value: unknown) =>
+  setSetting: (key: Exclude<SettingKey, "endpoints" | "autoSync">, value: unknown) =>
     invoke<void>("set_setting", { key, value: JSON.stringify(value) }),
   listEndpoints: () => invoke<LocalEndpoint[]>("list_endpoints"),
   saveEndpoints: (endpoints: LocalEndpoint[]) => invoke<void>("save_endpoints", { endpoints }),
+  /** Turn the folder watcher on or off (persisted). */
+  setAutoSync: (enabled: boolean) => invoke<void>("set_auto_sync", { enabled }),
+  /** Called when a watched app's chats changed and then went quiet. Returns an unsubscribe function. */
+  onSourcesChanged: (cb: (source: SessionSource) => void) =>
+    listen<SessionSource>("sources-changed", (e) => cb(e.payload)),
   /** Opens a terminal running an allow-listed setup command; returns the command. */
   runSetupStep: (appId: string, step: SetupStep) => invoke<string>("run_setup_step", { appId, step }),
 

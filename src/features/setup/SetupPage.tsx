@@ -9,6 +9,7 @@ import { api, type SessionSource } from "@/lib/api";
 import { cn, errorMessage } from "@/lib/utils";
 import { ExportDropCard } from "../import/ExportDropCard";
 import { importLocalSessions, type SessionImportResult } from "../import/importService";
+import { dayEnd, dayStart, validateRange, type DateRange } from "@core/importers/range";
 import { useSetupData } from "./useSetupData";
 
 interface Props {
@@ -16,9 +17,11 @@ interface Props {
   refreshProviders: () => Promise<void>;
   dataVersion: number;
   onImported: () => void;
+  autoSync: boolean;
+  onAutoSyncChange: (enabled: boolean) => Promise<void>;
 }
 
-export function SetupPage({ providers, refreshProviders, dataVersion, onImported }: Props) {
+export function SetupPage({ providers, refreshProviders, dataVersion, onImported, autoSync, onAutoSyncChange }: Props) {
   const { apps, endpoints, loading, error, refresh, saveEndpoints } = useSetupData(
     providers,
     refreshProviders,
@@ -41,7 +44,12 @@ export function SetupPage({ providers, refreshProviders, dataVersion, onImported
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
 
-      <ImportPicker apps={importableApps(apps)} onImported={onImported} />
+      <ImportPicker
+        apps={importableApps(apps)}
+        onImported={onImported}
+        autoSync={autoSync}
+        onAutoSyncChange={onAutoSyncChange}
+      />
 
       <Section title="Ready to use" apps={groups.ready} />
       <Section title="Installed, needs sign-in" apps={groups.signIn} tone="warning" />
@@ -267,18 +275,36 @@ function ConfirmRun({
 
 // ---------------------------------------------------------------- import
 
-function ImportPicker({ apps, onImported }: { apps: AppStatus[]; onImported: () => void }) {
+function ImportPicker({
+  apps,
+  onImported,
+  autoSync,
+  onAutoSyncChange,
+}: {
+  apps: AppStatus[];
+  onImported: () => void;
+  autoSync: boolean;
+  onAutoSyncChange: (enabled: boolean) => Promise<void>;
+}) {
   const local = apps.filter((a) => a.history?.kind === "local");
   const hasExport = apps.some((a) => a.history?.kind === "export");
   const [selected, setSelected] = useState<string[] | null>(null);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<{ name: string; result?: SessionImportResult; error?: string }[]>([]);
+
+  const range: DateRange = { since: from ? dayStart(from) : undefined, until: to ? dayEnd(to) : undefined };
 
   // Default: everything that has sessions and hasn't been imported yet.
   const chosen = selected ?? local.filter((a) => a.imported === 0).map((a) => a.id);
   const toggle = (id: string) => setSelected(chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]);
 
   const run = async () => {
+    const problem = validateRange(range);
+    if (problem) return setError(problem);
+    setError(null);
     setBusy(true);
     setResults([]);
     const out: typeof results = [];
@@ -286,7 +312,7 @@ function ImportPicker({ apps, onImported }: { apps: AppStatus[]; onImported: () 
       try {
         out.push({
           name: app.name,
-          result: await importLocalSessions(api, app.history!.source as SessionSource),
+          result: await importLocalSessions(api, app.history!.source as SessionSource, { range }),
         });
       } catch (err) {
         out.push({ name: app.name, error: errorMessage(err) });
@@ -297,6 +323,7 @@ function ImportPicker({ apps, onImported }: { apps: AppStatus[]; onImported: () 
     onImported();
   };
 
+  const dateField = "h-8 rounded-md border border-border bg-card px-2 text-sm";
   return (
     <section aria-label="Import history" className="grid gap-4 md:grid-cols-2">
       <Card className="space-y-3 p-5">
@@ -324,8 +351,41 @@ function ImportPicker({ apps, onImported }: { apps: AppStatus[]; onImported: () 
             ))}
           </ul>
         )}
+        <fieldset className="flex flex-wrap items-center gap-2 text-sm">
+          <legend className="sr-only">Date range</legend>
+          <span className="text-muted-foreground">Only chats active</span>
+          <label className="flex items-center gap-1">
+            from
+            <input
+              type="date"
+              aria-label="From date"
+              className={dateField}
+              value={from}
+              max={to || undefined}
+              onChange={(e) => setFrom(e.target.value)}
+            />
+          </label>
+          <label className="flex items-center gap-1">
+            to
+            <input
+              type="date"
+              aria-label="To date"
+              className={dateField}
+              value={to}
+              min={from || undefined}
+              onChange={(e) => setTo(e.target.value)}
+            />
+          </label>
+          {(from || to) && (
+            <Button variant="ghost" size="sm" onClick={() => (setFrom(""), setTo(""))}>
+              All time
+            </Button>
+          )}
+        </fieldset>
+        {error && <p className="text-sm text-destructive">{error}</p>}
         <p className="text-xs text-muted-foreground">
-          Files are read in place; only new or changed sessions are imported. Nothing is uploaded.
+          Files are read in place; only new or changed chats are imported. Chats outside the dates are skipped, not
+          forgotten: widen the range later to bring them in. Nothing is uploaded.
         </p>
         <Button onClick={run} disabled={busy || chosen.length === 0}>
           {busy && <Spinner />} Import selected
@@ -334,14 +394,30 @@ function ImportPicker({ apps, onImported }: { apps: AppStatus[]; onImported: () 
           <p key={r.name} role="status" className={cn("text-sm", r.error && "text-destructive")}>
             {r.name}:{" "}
             {r.error ??
-              (r.result!.scanned === 0
+              (r.result!.scanned === 0 && r.result!.outOfRange === 0
                 ? "already up to date"
                 : `${r.result!.stats.inserted} new, ${r.result!.stats.updated} updated` +
+                  (r.result!.outOfRange ? `, ${r.result!.outOfRange} outside the dates` : "") +
                   (r.result!.failed.length ? `, ${r.result!.failed.length} failed` : ""))}
           </p>
         ))}
+        <label className="flex items-start gap-2 border-t border-border pt-3 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={autoSync}
+            onChange={(e) => void onAutoSyncChange(e.target.checked).catch((err) => setError(errorMessage(err)))}
+          />
+          <span>
+            <span className="font-medium">Keep imported apps in sync automatically</span>
+            <span className="block text-xs text-muted-foreground">
+              Watches their chat folders while Carryover is open and imports new or changed chats about 20 seconds after
+              an app goes quiet. Uses file notifications, so it costs nothing while nothing changes.
+            </span>
+          </span>
+        </label>
       </Card>
-      {hasExport && <ExportDropCard onImported={onImported} />}
+      {hasExport && <ExportDropCard onImported={onImported} range={range} />}
     </section>
   );
 }
