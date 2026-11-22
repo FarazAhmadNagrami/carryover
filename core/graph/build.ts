@@ -6,6 +6,7 @@ export const SOURCE_COLORS: Record<Source, string> = {
   chatgpt: "#10b981",
   "claude-code": "#3b82f6",
   codex: "#8b5cf6",
+  antigravity: "#ec4899",
 };
 
 export const SOURCE_LABELS: Record<Source, string> = {
@@ -13,6 +14,7 @@ export const SOURCE_LABELS: Record<Source, string> = {
   chatgpt: "ChatGPT",
   "claude-code": "Claude Code",
   codex: "Codex",
+  antigravity: "Antigravity",
 };
 
 export type GraphView = "session" | "tool";
@@ -42,8 +44,8 @@ export interface Graph {
   edges: GraphEdge[];
 }
 
-const SESSION_W = 240;
-const SESSION_H = 110;
+const SESSION_W = 240; // NODE_W + gap
+const SESSION_H = 110; // NODE_H + gap
 const SESSION_COLS = 6;
 
 const byUpdatedDesc = (a: ConversationSummary, b: ConversationSummary) => b.updatedAt.localeCompare(a.updatedAt);
@@ -90,27 +92,61 @@ export function buildSessionGraph(convs: ConversationSummary[]): Graph {
   return { nodes, edges };
 }
 
-const SOURCES: Source[] = ["claude", "chatgpt", "claude-code", "codex"];
-const RING_GAP = 150;
-const FIRST_RING = 220;
-const PER_RING_BASE = 10;
+const SOURCES: Source[] = ["claude", "chatgpt", "claude-code", "codex", "antigravity"];
+
+/** Rendered size of a session card (GraphPage: w-52, two-line title + meta). */
+export const NODE_W = 208;
+export const NODE_H = 76;
+const HUB_W = 200;
+const HUB_H = 44;
+const GAP = 16;
+/**
+ * Two cards overlap only if their centres are closer than (W+gap, H+gap) on
+ * both axes, i.e. within a distance of at most this diagonal. Keeping every
+ * pair of centres at least this far apart therefore guarantees no overlap.
+ */
+const MIN_CENTRE_DIST = Math.ceil(Math.hypot(NODE_W + GAP, NODE_H + GAP));
+/** First ring clears the hub with the same diagonal rule. */
+const FIRST_RING = Math.ceil(Math.hypot((HUB_W + NODE_W) / 2 + GAP, (HUB_H + NODE_H) / 2 + GAP)) + GAP;
+const RING_GAP = MIN_CENTRE_DIST;
+
+const ringRadius = (ring: number) => FIRST_RING + ring * RING_GAP;
+
+/** How many cards fit on a ring so neighbours are at least MIN_CENTRE_DIST apart. */
+export function ringCapacity(radius: number): number {
+  return Math.max(1, Math.floor(Math.PI / Math.asin(Math.min(1, MIN_CENTRE_DIST / (2 * radius)))));
+}
+
+/** How many nodes go on each ring, filling inner rings first. */
+export function ringSizes(total: number): number[] {
+  const sizes: number[] = [];
+  let left = total;
+  for (let ring = 0; left > 0; ring++) {
+    const cap = ringCapacity(ringRadius(ring));
+    sizes.push(Math.min(cap, left));
+    left -= cap;
+  }
+  return sizes;
+}
 
 /**
  * Tool view: one hub per tool with its conversations on concentric rings
- * around it. Only tools with at least one conversation get a hub.
+ * around it. Ring radii and capacities come from the card size, so cards never
+ * overlap (positions are card centres converted to React Flow's top-left).
+ * Only tools with at least one conversation get a hub.
  */
 export function buildToolGraph(convs: ConversationSummary[]): Graph {
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
-  let cx = 0;
+  let left = 0; // left edge of the next cluster
 
   for (const source of SOURCES) {
     const list = convs.filter((c) => c.source === source).sort(byUpdatedDesc);
     if (list.length === 0) continue;
 
     const rings = ringSizes(list.length);
-    const radius = FIRST_RING + (rings.length - 1) * RING_GAP;
-    cx += radius; // leave room for this cluster's left half
+    const extent = ringRadius(rings.length - 1) + NODE_W / 2; // half-width of this cluster
+    const cx = left + extent;
     const hubId = `hub-${source}`;
     nodes.push({
       id: hubId,
@@ -118,34 +154,26 @@ export function buildToolGraph(convs: ConversationSummary[]): Graph {
       label: `${SOURCE_LABELS[source]} · ${list.length}`,
       source,
       color: SOURCE_COLORS[source],
-      position: { x: cx, y: 0 },
+      position: { x: cx - HUB_W / 2, y: -HUB_H / 2 },
     });
 
     let idx = 0;
     rings.forEach((count, ring) => {
-      const r = FIRST_RING + ring * RING_GAP;
+      const r = ringRadius(ring);
+      // stagger alternate rings so spokes don't line up
+      const offset = ring % 2 === 0 ? 0 : Math.PI / count;
       for (let k = 0; k < count; k++, idx++) {
-        const angle = (2 * Math.PI * k) / count - Math.PI / 2;
+        const angle = (2 * Math.PI * k) / count - Math.PI / 2 + offset;
         const c = list[idx]!;
-        nodes.push(sessionNode(c, Math.round(cx + r * Math.cos(angle)), Math.round(r * Math.sin(angle))));
+        const x = cx + r * Math.cos(angle);
+        const y = r * Math.sin(angle);
+        nodes.push(sessionNode(c, Math.round(x - NODE_W / 2), Math.round(y - NODE_H / 2)));
         edges.push({ id: `h${c.id}`, source: hubId, target: `c${c.id}`, kind: "hub" });
       }
     });
-    cx += radius + SESSION_W; // right half + gap before the next cluster
+    left = cx + extent + GAP * 6;
   }
   return { nodes, edges };
-}
-
-/** How many nodes go on each ring; outer rings hold more. */
-export function ringSizes(total: number): number[] {
-  const sizes: number[] = [];
-  let left = total;
-  for (let ring = 0; left > 0; ring++) {
-    const cap = PER_RING_BASE + ring * 8;
-    sizes.push(Math.min(cap, left));
-    left -= cap;
-  }
-  return sizes;
 }
 
 export function buildGraph(view: GraphView, convs: ConversationSummary[]): Graph {

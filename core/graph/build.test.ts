@@ -1,12 +1,21 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ConversationSummary, Source } from "../types";
-import { buildSessionGraph, buildToolGraph, ringSizes, SOURCE_COLORS } from "./build";
+import { buildSessionGraph, buildToolGraph, NODE_H, NODE_W, ringSizes, SOURCE_COLORS, type GraphNode } from "./build";
 
 let nextId = 1;
 function conv(source: Source, updatedAt: string, project?: string): ConversationSummary {
   const id = nextId++;
-  return { id, source, externalId: `e${id}`, title: `t${id}`, project, createdAt: updatedAt, updatedAt, messageCount: 2 };
+  return {
+    id,
+    source,
+    externalId: `e${id}`,
+    title: `t${id}`,
+    project,
+    createdAt: updatedAt,
+    updatedAt,
+    messageCount: 2,
+  };
 }
 
 describe("buildSessionGraph", () => {
@@ -32,7 +41,9 @@ describe("buildSessionGraph", () => {
   });
 
   it("does not overlap nodes", () => {
-    const g = buildSessionGraph(Array.from({ length: 20 }, (_, i) => conv("claude", `2026-01-${String(i + 1).padStart(2, "0")}T00:00:00Z`)));
+    const g = buildSessionGraph(
+      Array.from({ length: 20 }, (_, i) => conv("claude", `2026-01-${String(i + 1).padStart(2, "0")}T00:00:00Z`)),
+    );
     const keys = new Set(g.nodes.map((n) => `${n.position.x},${n.position.y}`));
     expect(keys.size).toBe(20);
   });
@@ -62,8 +73,50 @@ describe("buildToolGraph", () => {
 describe("ringSizes", () => {
   it("fills inner rings first and accounts for every node", () => {
     expect(ringSizes(0)).toEqual([]);
-    expect(ringSizes(5)).toEqual([5]);
-    expect(ringSizes(30)).toEqual([10, 18, 2]);
-    expect(ringSizes(500).reduce((a, b) => a + b, 0)).toBe(500);
+    expect(ringSizes(3)).toEqual([3]);
+    const sizes = ringSizes(500);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(500);
+    // outer rings hold more
+    expect(sizes[2]!).toBeGreaterThan(sizes[0]!);
+  });
+});
+
+/** Real rendered boxes: hubs ~200x44, session cards NODE_W x NODE_H. */
+function overlaps(nodes: GraphNode[]): string[] {
+  const box = (n: GraphNode) =>
+    n.kind === "hub"
+      ? { x: n.position.x, y: n.position.y, w: 200, h: 44 }
+      : { x: n.position.x, y: n.position.y, w: NODE_W, h: NODE_H };
+  const bad: string[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    for (let j = i + 1; j < nodes.length; j++) {
+      const a = box(nodes[i]!);
+      const b = box(nodes[j]!);
+      if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h)
+        bad.push(`${nodes[i]!.id}/${nodes[j]!.id}`);
+    }
+  }
+  return bad;
+}
+
+describe("graph layouts never overlap cards", () => {
+  it.each([1, 2, 5, 7, 8, 26, 44, 60, 120, 300])("tool view with %i conversations in one tool", (n) => {
+    const g = buildToolGraph(Array.from({ length: n }, () => conv("claude-code", "2026-01-01T00:00:00Z")));
+    expect(overlaps(g.nodes)).toEqual([]);
+  });
+
+  it("tool view with several tools side by side", () => {
+    const sources = ["claude", "chatgpt", "claude-code", "codex", "antigravity"] as const;
+    const convs = sources.flatMap((s, i) =>
+      Array.from({ length: [3, 40, 26, 44, 5][i]! }, () => conv(s, "2026-01-01T00:00:00Z")),
+    );
+    expect(overlaps(buildToolGraph(convs).nodes)).toEqual([]);
+  });
+
+  it("session view", () => {
+    const g = buildSessionGraph(
+      Array.from({ length: 100 }, (_, i) => conv("codex", `2026-01-01T00:00:${String(i % 60).padStart(2, "0")}Z`)),
+    );
+    expect(overlaps(g.nodes)).toEqual([]);
   });
 });

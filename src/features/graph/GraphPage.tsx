@@ -25,7 +25,7 @@ function SessionNode({ data, selected }: NodeProps<FlowNode>) {
   return (
     <div
       className={cn(
-        "w-52 rounded-md border bg-card px-3 py-2 text-left shadow-sm transition-shadow",
+        "h-[76px] w-52 overflow-hidden rounded-md border bg-card px-3 py-2 text-left shadow-sm transition-shadow",
         selected && "ring-2 ring-primary",
       )}
       style={{ borderColor: g.color, borderLeftWidth: 4 }}
