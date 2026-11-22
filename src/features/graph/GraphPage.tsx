@@ -224,10 +224,11 @@ export function GraphPage({ refreshKey, onGoImport, providers }: GraphPageProps)
             fitView
             minZoom={0.05}
             maxZoom={2.5}
-            // Touchpad conventions: two-finger scroll pans, pinch zooms (arrives as
-            // ctrl+wheel), click-drag pans. Mouse users zoom with ctrl+wheel or the buttons.
-            panOnScroll
-            zoomOnScroll={false}
+            // Two-finger scroll (touchpad) or the mouse wheel zooms; pinch zooms too
+            // where the webview forwards it; click-drag pans. The user's touchpad
+            // only delivers two-finger scroll inside the desktop window, so that
+            // must zoom.
+            zoomOnScroll
             zoomOnPinch
             panOnDrag
             zoomOnDoubleClick
