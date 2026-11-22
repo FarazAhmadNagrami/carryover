@@ -92,7 +92,9 @@ export default function App() {
         {tab === "compare" && (
           <ComparePage providers={providers} providersLoading={loading} onRefreshProviders={refresh} />
         )}
-        {tab === "graph" && <GraphPage refreshKey={dataVersion} onGoImport={() => setTab("apps")} />}
+        {tab === "graph" && (
+          <GraphPage refreshKey={dataVersion} onGoImport={() => setTab("apps")} providers={providers} />
+        )}
         {tab === "apps" && (
           <SetupPage
             providers={providers}

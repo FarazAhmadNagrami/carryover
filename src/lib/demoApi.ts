@@ -6,7 +6,8 @@ import type { DetectedApp } from "@core/apps/catalog";
 import { defaultCriteria } from "@core/judge/criteria";
 import type { LocalEndpoint } from "@core/providers/endpoint";
 import type { Conversation, ConversationSummary, DetectedProvider, Message, Source } from "@core/types";
-import type { Api, SessionSource, UpsertStats } from "./api";
+import type { TopicSet } from "@core/topics/topics";
+import type { Api, SessionSource, TopicSetMeta, UpsertStats } from "./api";
 
 const TOPICS = [
   "Repository overview",
@@ -57,6 +58,8 @@ let conversations = makeConversations();
 let endpoints: LocalEndpoint[] = [];
 const settings: Record<string, string> = { consent: JSON.stringify({ version: 1, acceptedAt: "demo" }) };
 
+const topicSets: (TopicSetMeta & { topics: TopicSet })[] = [];
+
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Judge prompts get valid judge JSON back; everything else gets a canned answer. */
@@ -76,6 +79,27 @@ function fakeReply(providerId: string, prompt: string): string {
       categories: Object.fromEntries(keys.map((k) => [k, c])),
       winner: aBetter ? "A" : "B",
       summary: "",
+    });
+  }
+  if (prompt.includes("organizing a person's AI chat history into topics")) {
+    const lines = prompt.split("\n").filter((l) => /^c\d+ \| /.test(l));
+    const groups: Record<string, string[]> = {};
+    for (const l of lines) {
+      const [key, title = ""] = l.split(" | ");
+      const t = title.toLowerCase();
+      const name = /rust|sqlite|api|jwt|sso|kubernetes|react|login|php/.test(t)
+        ? "Software engineering"
+        : /trip|lisbon/.test(t)
+          ? "Travel"
+          : /repository|overview/.test(t)
+            ? "Codebase tours"
+            : /monad|explain|cricket|design/.test(t)
+              ? "Learning"
+              : "Other";
+      (groups[name] ??= []).push(key!);
+    }
+    return JSON.stringify({
+      topics: Object.entries(groups).map(([name, chats]) => ({ name, description: name, chats })),
     });
   }
   if (prompt.includes("Selected line to explain"))
@@ -138,6 +162,28 @@ export const demoApi: Api = {
     settings.autoSync = JSON.stringify({ enabled });
   },
   onSourcesChanged: async () => () => {},
+
+  listTopicInputs: async () =>
+    conversations.map((c) => ({ conversationId: c.id, source: c.source, title: c.title, snippet: `About ${c.title}` })),
+  saveTopicSet: async (providerId, providerLabel, conversationCount, topics) => {
+    const id = topicSets.length + 1;
+    topicSets.unshift({
+      id,
+      providerId,
+      providerLabel,
+      conversationCount,
+      createdAt: new Date().toISOString(),
+      topicCount: topics.topics.length,
+      topics,
+    });
+    return id;
+  },
+  listTopicSets: async () => topicSets.map(({ topics: _t, ...meta }) => meta),
+  getTopicSet: async (id) => topicSets.find((t) => t.id === id)!.topics,
+  deleteTopicSet: async (id) => {
+    const i = topicSets.findIndex((t) => t.id === id);
+    if (i >= 0) topicSets.splice(i, 1);
+  },
 
   saveConversations: async (convs: Conversation[]): Promise<UpsertStats> => {
     let nextId = Math.max(0, ...conversations.map((c) => c.id)) + 1;

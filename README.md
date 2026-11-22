@@ -11,7 +11,7 @@ Carryover is a local-first desktop app that:
 
 It doesn't need paid API keys. Carryover uses the CLIs you already have (`claude`, `codex`, `gemini`), local models through [Ollama](https://ollama.com), and any OpenAI-compatible server on your machine, including your own fine-tuned models. Everything is stored locally in SQLite. The only time data leaves your machine is when you send a prompt to an online app; Carryover names the company it goes to before you send, and on-device models are marked **Local**.
 
-> Status: **Version 1** (core). See the [roadmap](#roadmap).
+> Status: **Version 1** complete, **Version 2** in progress (topic graph done). See the [roadmap](#roadmap).
 
 ## Features (V1)
 
@@ -23,7 +23,8 @@ It doesn't need paid API keys. Carryover uses the CLIs you already have (`claude
 | **Judge** | Pick any available model as judge, choose what it scores (accuracy, reasoning, code quality, safety… or your own criteria) and add notes. Answers are shown as *Model A / Model B*, judged twice with the order swapped, and a verdict is shown only when both passes agree. |
 | **Import** | Choose which apps to import: Claude Code sessions, Codex chats (CLI, IDE and desktop app) and Antigravity summaries are read from disk (incremental); Claude and ChatGPT come from their official data exports (drop the `.zip`). |
 | **Date range & auto-sync** | Import only chats active between two dates. Optionally keep imported apps in sync: Carryover watches their chat folders and imports new chats about 20 s after an app goes quiet (costs nothing while idle). |
-| **Memory graph** | Session view (with project trails) and tool view, showing only apps you imported. Claude = orange, ChatGPT = green, Claude Code = blue, Codex = violet. Click a node to read the chat. |
+| **Topic graph** (V2) | Chats grouped by meaning by a model you choose (Ollama locally, or Claude Code / Codex, which receive only titles and the first 200 characters, after you confirm). Saved and labelled per model so you can compare builds, and rebuilt on demand. |
+| **Memory graph** | Auto / session / topic / tool views, showing only apps you imported. Claude = orange, ChatGPT = green, Claude Code = blue, Codex = violet. Click a node to read the chat. |
 | **Explain this line** | Select text in an answer, click **Explain**; the quote and its explanation appear below. |
 
 ## Getting started
@@ -72,5 +73,5 @@ docs/        architecture + ADRs
 
 ## Roadmap
 
-- **V2: Memory power.** Topic / time / project graph views, local embeddings, a built-in MCP server so Claude Desktop and ChatGPT can read your memory, chat handoff between models, one-click forget, search and a timeline.
+- **V2: Memory power.** ~~Topic graph~~ (done), time / project graph views, a built-in MCP server so Claude Desktop and ChatGPT can read your memory, chat handoff between models, one-click forget, search and a timeline.
 - **V3: Intelligence.** Cross-tool conflict detection, a personal leaderboard from judge verdicts, a weekly memory diff, an on-device privacy filter, a prompt library, encrypted backup.

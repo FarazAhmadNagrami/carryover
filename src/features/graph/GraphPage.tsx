@@ -10,13 +10,15 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { X } from "lucide-react";
+import { RefreshCw, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { buildGraph, SOURCE_COLORS, SOURCE_LABELS, type GraphNode, type GraphView } from "@core/graph/build";
-import type { ConversationSummary, Message, Source } from "@core/types";
+import { autoView, buildGraph, SOURCE_COLORS, SOURCE_LABELS, type GraphNode, type GraphView } from "@core/graph/build";
+import type { ConversationSummary, Message, ProviderInfo, Source } from "@core/types";
 import { Badge, Button, Card, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
 import { cn, errorMessage } from "@/lib/utils";
+import { TopicBuilder } from "./TopicBuilder";
+import { useTopicSets } from "./useTopicSets";
 
 type FlowNode = Node<{ g: GraphNode }>;
 
@@ -44,7 +46,8 @@ function SessionNode({ data, selected }: NodeProps<FlowNode>) {
 function HubNode({ data }: NodeProps<FlowNode>) {
   return (
     <div
-      className="rounded-full px-5 py-3 text-sm font-semibold text-white shadow-md"
+      className="max-w-[200px] truncate whitespace-nowrap rounded-full px-5 py-3 text-sm font-semibold text-white shadow-md"
+      title={data.g.label}
       style={{ background: data.g.color }}
     >
       <Handle type="source" position={Position.Top} className="!opacity-0" />
@@ -55,20 +58,35 @@ function HubNode({ data }: NodeProps<FlowNode>) {
 
 const nodeTypes = { session: SessionNode, hub: HubNode };
 
-export function GraphPage({ refreshKey, onGoImport }: { refreshKey: number; onGoImport: () => void }) {
+type ViewChoice = "auto" | GraphView;
+const VIEW_LABELS: Record<GraphView, string> = { session: "Session", topic: "Topic", tool: "Tool" };
+
+interface GraphPageProps {
+  refreshKey: number;
+  onGoImport: () => void;
+  providers: ProviderInfo[];
+}
+
+export function GraphPage({ refreshKey, onGoImport, providers }: GraphPageProps) {
   const [convs, setConvs] = useState<ConversationSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<GraphView>("session");
+  const [choice, setChoice] = useState<ViewChoice>("auto");
   const [hidden, setHidden] = useState<Source[]>([]);
   const [openId, setOpenId] = useState<number | null>(null);
+  const [openTopic, setOpenTopic] = useState<string | null>(null);
+  const topics = useTopicSets();
+  const [building, setBuilding] = useState(false);
 
   useEffect(() => {
     api.listConversations().then(setConvs, (e) => setError(errorMessage(e)));
   }, [refreshKey]);
 
+  const view: GraphView = choice === "auto" ? autoView(convs?.length ?? 0, !!topics.set) : choice;
+  const showBuilder = view === "topic" && (building || (!topics.loading && !topics.set));
+
   const visible = useMemo(() => (convs ?? []).filter((c) => !hidden.includes(c.source)), [convs, hidden]);
   const { nodes, edges } = useMemo(() => {
-    const g = buildGraph(view, visible);
+    const g = buildGraph(view, visible, topics.set);
     const nodes: FlowNode[] = g.nodes.map((n) => ({
       id: n.id,
       type: n.kind,
@@ -84,7 +102,7 @@ export function GraphPage({ refreshKey, onGoImport }: { refreshKey: number; onGo
       style: e.kind === "same-project" ? { strokeDasharray: "4 4" } : undefined,
     }));
     return { nodes, edges };
-  }, [view, visible]);
+  }, [view, visible, topics.set]);
 
   if (error) return <p className="p-6 text-destructive">{error}</p>;
   if (!convs)
@@ -98,34 +116,70 @@ export function GraphPage({ refreshKey, onGoImport }: { refreshKey: number; onGo
       <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
         <p className="text-lg font-medium">Your memory graph is empty</p>
         <p className="max-w-sm text-sm text-muted-foreground">
-          Import your Claude Code or Codex sessions, or a Claude / ChatGPT export, to see your conversations here.
+          Import chats from the Apps &amp; import tab to see your conversations here.
         </p>
         <Button onClick={onGoImport}>Import chats</Button>
       </div>
     );
 
   const counts = (s: Source) => convs.filter((c) => c.source === s).length;
+  const topicMembers = openTopic
+    ? (topics.set?.topics.find((t) => t.name === openTopic)?.conversationIds ?? [])
+        .map((id) => convs.find((c) => c.id === id))
+        .filter((c): c is ConversationSummary => !!c)
+    : [];
 
   return (
     <div className="relative flex h-full">
       <div className="relative flex-1">
-        <div className="absolute left-4 top-4 z-10 flex flex-wrap items-center gap-2">
-          <div className="flex rounded-md border border-border bg-card p-0.5" role="tablist" aria-label="Graph view">
-            {(["session", "tool"] as const).map((v) => (
-              <button
-                key={v}
-                role="tab"
-                aria-selected={view === v}
-                onClick={() => setView(v)}
-                className={cn(
-                  "rounded px-3 py-1 text-xs font-medium capitalize",
-                  view === v ? "bg-primary text-primary-foreground" : "hover:bg-accent",
-                )}
+        <div className="absolute left-4 right-4 top-4 z-10 flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-xs">
+            View
+            <select
+              aria-label="Graph view"
+              className="bg-transparent font-medium outline-none"
+              value={choice}
+              onChange={(e) => {
+                setChoice(e.target.value as ViewChoice);
+                setOpenTopic(null);
+              }}
+            >
+              <option value="auto">Auto ({VIEW_LABELS[autoView(convs.length, !!topics.set)]})</option>
+              <option value="session">Session</option>
+              <option value="topic">Topic</option>
+              <option value="tool">Tool</option>
+            </select>
+          </label>
+
+          {view === "topic" && topics.list.length > 0 && !showBuilder && (
+            <div className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-xs">
+              <select
+                aria-label="Topic graph version"
+                className="max-w-64 bg-transparent outline-none"
+                value={topics.selectedId ?? ""}
+                onChange={(e) => topics.select(Number(e.target.value))}
               >
-                {v} view
-              </button>
-            ))}
-          </div>
+                {topics.list.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    Built with {t.providerLabel} · {new Date(t.createdAt).toLocaleDateString()} · {t.topicCount} topics
+                  </option>
+                ))}
+              </select>
+              <Button variant="ghost" size="sm" className="h-6 px-2" onClick={() => setBuilding(true)}>
+                <RefreshCw className="h-3 w-3" /> Rebuild
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6"
+                aria-label="Delete this version"
+                onClick={() => topics.selectedId !== null && void topics.remove(topics.selectedId)}
+              >
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            </div>
+          )}
+
           {(Object.keys(SOURCE_COLORS) as Source[])
             .filter((s) => counts(s) > 0)
             .map((s) => (
@@ -143,31 +197,105 @@ export function GraphPage({ refreshKey, onGoImport }: { refreshKey: number; onGo
               </button>
             ))}
         </div>
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          onNodeClick={(_, n) => n.data.g.conversationId !== undefined && setOpenId(n.data.g.conversationId)}
-          fitView
-          minZoom={0.05}
-          maxZoom={2.5}
-          // Touchpad conventions: two-finger scroll pans, pinch zooms (arrives as
-          // ctrl+wheel), click-drag pans. Mouse users zoom with ctrl+wheel or the buttons.
-          panOnScroll
-          zoomOnScroll={false}
-          zoomOnPinch
-          panOnDrag
-          zoomOnDoubleClick
-        >
-          <Background gap={24} />
-          <Controls showInteractive={false} />
-          <MiniMap pannable zoomable nodeColor={(n) => (n.data as { g: GraphNode }).g.color} />
-        </ReactFlow>
+
+        {showBuilder ? (
+          <div className="flex h-full items-center justify-center p-6 pt-16">
+            <TopicBuilder
+              providers={providers}
+              conversationCount={convs.length}
+              onBuilt={(id) => {
+                setBuilding(false);
+                void topics.reload(id);
+              }}
+              onCancel={topics.set ? () => setBuilding(false) : undefined}
+            />
+          </div>
+        ) : (
+          <ReactFlow
+            key={view + (topics.selectedId ?? "")}
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            onNodeClick={(_, n) => {
+              const g = n.data.g;
+              if (g.conversationId !== undefined) setOpenId(g.conversationId);
+              else if (g.topic) setOpenTopic(g.topic);
+            }}
+            fitView
+            minZoom={0.05}
+            maxZoom={2.5}
+            // Touchpad conventions: two-finger scroll pans, pinch zooms (arrives as
+            // ctrl+wheel), click-drag pans. Mouse users zoom with ctrl+wheel or the buttons.
+            panOnScroll
+            zoomOnScroll={false}
+            zoomOnPinch
+            panOnDrag
+            zoomOnDoubleClick
+          >
+            <Background gap={24} />
+            <Controls showInteractive={false} />
+            <MiniMap pannable zoomable nodeColor={(n) => (n.data as { g: GraphNode }).g.color} />
+          </ReactFlow>
+        )}
       </div>
+      {openTopic && openId === null && (
+        <TopicPanel
+          name={openTopic}
+          description={topics.set?.topics.find((t) => t.name === openTopic)?.description ?? ""}
+          members={topicMembers}
+          onOpen={setOpenId}
+          onClose={() => setOpenTopic(null)}
+        />
+      )}
       {openId !== null && (
         <ConversationPanel conv={convs.find((c) => c.id === openId)} onClose={() => setOpenId(null)} />
       )}
     </div>
+  );
+}
+
+function TopicPanel({
+  name,
+  description,
+  members,
+  onOpen,
+  onClose,
+}: {
+  name: string;
+  description: string;
+  members: ConversationSummary[];
+  onOpen: (id: number) => void;
+  onClose: () => void;
+}) {
+  return (
+    <Card className="m-3 flex w-[360px] shrink-0 flex-col overflow-hidden" aria-label="Topic">
+      <header className="flex items-start gap-2 border-b border-border p-4">
+        <div className="min-w-0 flex-1">
+          <h2 className="font-semibold">{name}</h2>
+          {description && <p className="mt-1 text-xs text-muted-foreground">{description}</p>}
+          <p className="mt-1 text-xs text-muted-foreground">
+            {members.length} chat{members.length === 1 ? "" : "s"}
+          </p>
+        </div>
+        <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close">
+          <X className="h-4 w-4" />
+        </Button>
+      </header>
+      <ul className="flex-1 space-y-1 overflow-y-auto p-2">
+        {members.map((c) => (
+          <li key={c.id}>
+            <button
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+              onClick={() => onOpen(c.id)}
+            >
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: SOURCE_COLORS[c.source] }} />
+              <span className="flex-1 truncate">{c.title}</span>
+              <span className="text-[10px] text-muted-foreground">{c.updatedAt.slice(0, 10)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 

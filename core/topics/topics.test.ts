@@ -1,12 +1,28 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { batchCount, buildTopics, buildTopicsPrompt, OTHER_TOPIC, parseTopicsReply, snippetOf, TopicParseError, type TopicInput } from "./topics";
+import {
+  batchCount,
+  buildTopics,
+  buildTopicsPrompt,
+  OTHER_TOPIC,
+  parseTopicsReply,
+  snippetOf,
+  TopicParseError,
+  type TopicInput,
+} from "./topics";
 
-const input = (id: number, title: string, snippet = ""): TopicInput => ({ conversationId: id, source: "codex", title, snippet });
+const input = (id: number, title: string, snippet = ""): TopicInput => ({
+  conversationId: id,
+  source: "codex",
+  title,
+  snippet,
+});
 
 describe("buildTopicsPrompt", () => {
   it("sends only short keys, titles and snippets", () => {
-    const p = buildTopicsPrompt([{ key: "c1", title: "Fix login", snippet: "the login page returns 500 " + "x".repeat(500) }]);
+    const p = buildTopicsPrompt([
+      { key: "c1", title: "Fix login", snippet: "the login page returns 500 " + "x".repeat(500) },
+    ]);
     expect(p).toContain("c1 | Fix login | the login page returns 500");
     expect(p).not.toContain("x".repeat(250)); // snippet is capped
     expect(p).toContain(`"${OTHER_TOPIC}"`);
@@ -56,18 +72,25 @@ describe("parseTopicsReply", () => {
   });
 
   it("merges topics whose names differ only in case and normalizes 'other'", () => {
-    const raw = JSON.stringify({ topics: [{ name: "Travel", chats: ["c1"] }, { name: "travel ", chats: ["c2"] }, { name: "other", chats: ["c3", "c4"] }] });
+    const raw = JSON.stringify({
+      topics: [
+        { name: "Travel", chats: ["c1"] },
+        { name: "travel ", chats: ["c2"] },
+        { name: "other", chats: ["c3", "c4"] },
+      ],
+    });
     const r = parseTopicsReply(raw, keys);
     expect(r.topics.map((t) => t.name)).toEqual(["Travel", OTHER_TOPIC]);
     expect(r.assignment.get("c2")).toBe("travel");
   });
 
-  it.each([["prose only", "I grouped them nicely."], ["empty topics", '{"topics":[]}'], ["bad json", '{"topics":[']])(
-    "rejects %s",
-    (_n, raw) => {
-      expect(() => parseTopicsReply(raw, keys)).toThrow(TopicParseError);
-    },
-  );
+  it.each([
+    ["prose only", "I grouped them nicely."],
+    ["empty topics", '{"topics":[]}'],
+    ["bad json", '{"topics":['],
+  ])("rejects %s", (_n, raw) => {
+    expect(() => parseTopicsReply(raw, keys)).toThrow(TopicParseError);
+  });
 });
 
 describe("buildTopics", () => {
@@ -80,7 +103,9 @@ describe("buildTopics", () => {
       const name = title!.includes("rust") ? "Rust" : title!.includes("trip") ? "Travel" : "Other";
       (groups[name] ??= []).push(key!);
     }
-    return JSON.stringify({ topics: Object.entries(groups).map(([name, chats]) => ({ name, description: name, chats })) });
+    return JSON.stringify({
+      topics: Object.entries(groups).map(([name, chats]) => ({ name, description: name, chats })),
+    });
   });
 
   it("groups conversations and puts Other last", async () => {
@@ -119,8 +144,8 @@ describe("buildTopics", () => {
   it("can be cancelled between batches", async () => {
     const ctrl = new AbortController();
     ctrl.abort();
-    await expect(buildTopics({ providerId: "p", inputs: [input(1, "a")], run: fakeModel, signal: ctrl.signal })).rejects.toThrow(
-      /Cancelled/,
-    );
+    await expect(
+      buildTopics({ providerId: "p", inputs: [input(1, "a")], run: fakeModel, signal: ctrl.signal }),
+    ).rejects.toThrow(/Cancelled/);
   });
 });

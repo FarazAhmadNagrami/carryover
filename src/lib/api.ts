@@ -8,11 +8,21 @@ import { listen } from "@tauri-apps/api/event";
 import { demoApi } from "./demoApi";
 import type { DetectedApp, SetupStep } from "@core/apps/catalog";
 import type { LocalEndpoint } from "@core/providers/endpoint";
+import type { TopicInput, TopicSet } from "@core/topics/topics";
 import type { Conversation, ConversationSummary, DetectedProvider, JudgeVerdict, Message, Source } from "@core/types";
 
 /** Local agent tools whose session folders Carryover can read. */
 export type SessionSource = Extract<Source, "claude-code" | "codex" | "antigravity">;
-export type SettingKey = "consent" | "endpoints" | "autoSync";
+export type SettingKey = "consent" | "endpoints" | "autoSync" | "topicConsent";
+
+export interface TopicSetMeta {
+  id: number;
+  providerId: string;
+  providerLabel: string;
+  conversationCount: number;
+  createdAt: string;
+  topicCount: number;
+}
 
 export interface SessionFile {
   path: string;
@@ -83,6 +93,14 @@ const tauriApi = {
     listen<SessionSource>("sources-changed", (e) => cb(e.payload)),
   /** Opens a terminal running an allow-listed setup command; returns the command. */
   runSetupStep: (appId: string, step: SetupStep) => invoke<string>("run_setup_step", { appId, step }),
+
+  /** Title + first 200 chars of the first user message per chat (cut by the host). */
+  listTopicInputs: () => invoke<TopicInput[]>("list_topic_inputs"),
+  saveTopicSet: (providerId: string, providerLabel: string, conversationCount: number, topics: TopicSet) =>
+    invoke<number>("save_topic_set", { providerId, providerLabel, conversationCount, topics }),
+  listTopicSets: () => invoke<TopicSetMeta[]>("list_topic_sets"),
+  getTopicSet: (id: number) => invoke<TopicSet>("get_topic_set", { id }),
+  deleteTopicSet: (id: number) => invoke<void>("delete_topic_set", { id }),
 
   saveConversations: (conversations: Conversation[]) => invoke<UpsertStats>("save_conversations", { conversations }),
   listConversations: () => invoke<ConversationSummary[]>("list_conversations"),

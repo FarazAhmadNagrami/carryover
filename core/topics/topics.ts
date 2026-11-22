@@ -144,7 +144,13 @@ export interface BuildTopicsOptions {
  * names found so far so the same subject isn't split under two names. Each
  * batch gets one retry on an unparseable reply.
  */
-export async function buildTopics({ providerId, inputs, run, onProgress, signal }: BuildTopicsOptions): Promise<TopicSet> {
+export async function buildTopics({
+  providerId,
+  inputs,
+  run,
+  onProgress,
+  signal,
+}: BuildTopicsOptions): Promise<TopicSet> {
   const byName = new Map<string, Topic>();
   const batches: TopicInput[][] = [];
   for (let i = 0; i < inputs.length; i += BATCH_SIZE) batches.push(inputs.slice(i, i + BATCH_SIZE));
@@ -154,13 +160,19 @@ export async function buildTopics({ providerId, inputs, run, onProgress, signal 
     const items = batch.map((x, i) => ({ key: `c${i + 1}`, title: x.title, snippet: x.snippet }));
     const keys = items.map((i) => i.key);
     const prompt = buildTopicsPrompt(items, [...byName.keys()]);
+    const ask = async (p: string) => {
+      const out = await run(providerId, p);
+      // Stop must win even if a model call was already in flight.
+      if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+      return out;
+    };
     let reply: ReturnType<typeof parseTopicsReply>;
     try {
-      reply = parseTopicsReply(await run(providerId, prompt), keys);
+      reply = parseTopicsReply(await ask(prompt), keys);
     } catch (err) {
       if (!(err instanceof TopicParseError)) throw err;
       reply = parseTopicsReply(
-        await run(providerId, `${prompt}\n\nYour previous reply was not valid JSON. Reply with ONLY the JSON object.`),
+        await ask(`${prompt}\n\nYour previous reply was not valid JSON. Reply with ONLY the JSON object.`),
         keys,
       );
     }
