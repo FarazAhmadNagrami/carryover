@@ -7,15 +7,18 @@ interface KindMeta {
 }
 
 const KIND_META: Record<ProviderKind, KindMeta> = {
-  "claude-cli": { label: "Claude", vendor: "Anthropic (Claude Code CLI)", locality: "cloud" },
-  "codex-cli": { label: "ChatGPT", vendor: "OpenAI (Codex CLI)", locality: "cloud" },
+  "claude-cli": { label: "Claude", vendor: "Anthropic · via Claude Code CLI", locality: "cloud" },
+  "codex-cli": { label: "ChatGPT", vendor: "OpenAI · via Codex CLI", locality: "cloud" },
+  "gemini-cli": { label: "Gemini", vendor: "Google · via Gemini CLI", locality: "cloud" },
   ollama: { label: "Ollama", vendor: "Ollama (on this computer)", locality: "local" },
+  "openai-compat": { label: "Local endpoint", vendor: "Your local server", locality: "local" },
 };
 
 /** Static catalog: providers the UI always lists, even when missing. */
 export const CATALOG: ReadonlyArray<{ id: string; kind: ProviderKind }> = [
   { id: "claude-cli", kind: "claude-cli" },
   { id: "codex-cli", kind: "codex-cli" },
+  { id: "gemini-cli", kind: "gemini-cli" },
   { id: "ollama", kind: "ollama" },
 ];
 
@@ -41,7 +44,12 @@ export function buildProviderList(detected: DetectedProvider[]): ProviderInfo[] 
     return {
       ...d,
       ...meta,
-      label: d.kind === "ollama" && d.model ? `${d.model} (Ollama)` : meta.label,
+      label:
+        d.kind === "ollama" && d.model
+          ? `${d.model} (Ollama)`
+          : d.kind === "openai-compat" && d.name
+            ? d.name
+            : meta.label,
     };
   });
 }

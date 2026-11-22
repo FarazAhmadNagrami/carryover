@@ -14,7 +14,7 @@ describe("ProviderPicker", () => {
     render(<ProviderPicker providers={providers} selected={[]} onToggle={() => {}} />);
     const ollama = screen.getByRole("checkbox", { name: /Ollama/ });
     expect(ollama).toBeDisabled();
-    expect(screen.getByText(NOT_SET_UP)).toBeInTheDocument();
+    expect(screen.getAllByText(NOT_SET_UP)).toHaveLength(2); // Gemini + Ollama
   });
 
   it("shows why an installed CLI is unavailable", () => {
@@ -25,7 +25,7 @@ describe("ProviderPicker", () => {
 
   it("labels cloud and local providers", () => {
     render(<ProviderPicker providers={providers} selected={[]} onToggle={() => {}} />);
-    expect(screen.getAllByText("Cloud")).toHaveLength(2);
+    expect(screen.getAllByText("Cloud")).toHaveLength(3);
     expect(screen.getAllByText("Local")).toHaveLength(1);
   });
 

@@ -1,0 +1,11 @@
+{"timestamp":"2026-11-17T07:47:11.000Z","type":"session_meta","payload":{"id":"cx-42","timestamp":"2026-11-17T07:47:11.000Z","cwd":"C:\\dev\\api","cli_version":"0.147.0","base_instructions":{"text":"very long system prompt"}}}
+{"timestamp":"2026-11-17T07:47:12.000Z","type":"turn_context","payload":{"cwd":"C:\\dev\\api","model":"gpt-5.5-codex"}}
+{"timestamp":"2026-11-17T07:47:12.100Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"developer rules"}]}}
+{"timestamp":"2026-11-17T07:47:12.200Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>C:\\dev\\api</cwd>\n</environment_context>"}]}}
+{"timestamp":"2026-11-17T07:47:13.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Add rate limiting to the login route"}]}}
+{"timestamp":"2026-11-17T07:47:14.000Z","type":"response_item","payload":{"type":"reasoning","summary":[],"encrypted_content":"xyz"}}
+{"timestamp":"2026-11-17T07:47:15.000Z","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** patch"}}
+{"timestamp":"2026-11-17T07:47:16.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","output":"Done"}}
+{"timestamp":"2026-11-17T07:47:17.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"I added a token bucket limiter."}]}}
+{"timestamp":"2026-11-17T07:47:18.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"I added a token bucket limiter."}}
+{"timestamp":"2026-11-17T07:50:00.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Tests pass."}]}}

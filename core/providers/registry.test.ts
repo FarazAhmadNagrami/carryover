@@ -5,7 +5,7 @@ import { buildProviderList, isAvailable, isValidModelName, NOT_SET_UP, unavailab
 describe("buildProviderList", () => {
   it("lists every catalog provider as missing when nothing is detected", () => {
     const list = buildProviderList([]);
-    expect(list.map((p) => p.id)).toEqual(["claude-cli", "codex-cli", "ollama"]);
+    expect(list.map((p) => p.id)).toEqual(["claude-cli", "codex-cli", "gemini-cli", "ollama"]);
     expect(list.every((p) => !isAvailable(p))).toBe(true);
     expect(unavailableReason(list[0]!)).toBe(NOT_SET_UP);
   });
@@ -21,8 +21,16 @@ describe("buildProviderList", () => {
       { id: "ollama:llama3.2", kind: "ollama", model: "llama3.2", status: { state: "ready" } },
       { id: "ollama:qwen3", kind: "ollama", model: "qwen3", status: { state: "ready" } },
     ]);
-    expect(list.map((p) => p.id)).toEqual(["claude-cli", "codex-cli", "ollama:llama3.2", "ollama:qwen3"]);
-    expect(list[2]?.label).toBe("llama3.2 (Ollama)");
+    expect(list.map((p) => p.id)).toEqual(["claude-cli", "codex-cli", "gemini-cli", "ollama:llama3.2", "ollama:qwen3"]);
+    expect(list[3]?.label).toBe("llama3.2 (Ollama)");
+  });
+
+  it("shows user-configured local endpoints by name, as local", () => {
+    const list = buildProviderList([
+      { id: "endpoint:lmstudio", kind: "openai-compat", name: "LM Studio", model: "my-finetune", status: { state: "ready" } },
+    ]);
+    const ep = list.find((p) => p.id === "endpoint:lmstudio");
+    expect(ep).toMatchObject({ label: "LM Studio", locality: "local" });
   });
 
   it("surfaces sign-in hints for installed but signed-out CLIs", () => {

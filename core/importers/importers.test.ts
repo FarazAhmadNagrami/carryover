@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { parseChatGptExport } from "./chatgptExport";
 import { parseClaudeCodeSession } from "./claudeCode";
 import { parseClaudeExport } from "./claudeExport";
+import { parseCodexSession } from "./codex";
 import { detectFormat, importFiles } from "./importFiles";
 import { mergeConsecutive, titleFrom } from "./util";
 
@@ -50,6 +51,34 @@ describe("parseClaudeCodeSession", () => {
   it("falls back to the file id and first prompt", () => {
     const line = JSON.stringify({ type: "user", message: { role: "user", content: "Hello\nthere" }, timestamp: "2026-01-01T00:00:00Z" });
     expect(parseClaudeCodeSession(line, "file-id")).toMatchObject({ externalId: "file-id", title: "Hello" });
+  });
+});
+
+describe("parseCodexSession", () => {
+  const conv = parseCodexSession(fixture("codex-session.jsonl"), "fallback")!;
+
+  it("reads session metadata from session_meta and turn_context", () => {
+    expect(conv).toMatchObject({
+      source: "codex",
+      externalId: "cx-42",
+      title: "Add rate limiting to the login route",
+      project: "C:\\dev\\api",
+      model: "gpt-5.5-codex",
+      createdAt: "2026-11-17T07:47:11.000Z",
+      updatedAt: "2026-11-17T07:50:00.000Z",
+    });
+  });
+
+  it("keeps user and assistant text only", () => {
+    expect(conv.messages.map((m) => [m.role, m.content])).toEqual([
+      ["user", "Add rate limiting to the login route"],
+      ["assistant", "I added a token bucket limiter.\n\nTests pass."],
+    ]);
+    expect(JSON.stringify(conv)).not.toMatch(/environment_context|developer rules|apply_patch|very long system prompt/);
+  });
+
+  it("returns null when there is no real prompt", () => {
+    expect(parseCodexSession('{"type":"session_meta","payload":{"id":"x"}}', "x")).toBeNull();
   });
 });
 

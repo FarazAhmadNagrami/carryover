@@ -4,7 +4,7 @@
  */
 
 /** Where a conversation originally came from. Drives graph colors. */
-export type Source = "claude" | "chatgpt" | "claude-code";
+export type Source = "claude" | "chatgpt" | "claude-code" | "codex";
 
 export type Role = "user" | "assistant";
 
@@ -40,7 +40,7 @@ export interface ConversationSummary extends Omit<Conversation, "messages"> {
 /** "local" never leaves the machine; "cloud" sends the prompt to a vendor. */
 export type Locality = "local" | "cloud";
 
-export type ProviderKind = "claude-cli" | "codex-cli" | "ollama";
+export type ProviderKind = "claude-cli" | "codex-cli" | "gemini-cli" | "ollama" | "openai-compat";
 
 export type ProviderStatus =
   | { state: "ready"; version?: string }
@@ -54,6 +54,8 @@ export interface DetectedProvider {
   kind: ProviderKind;
   /** Model passed to the CLI / Ollama, or undefined for the CLI default. */
   model?: string;
+  /** Display name for user-configured providers (local endpoints). */
+  name?: string;
   version?: string;
   status: ProviderStatus;
 }

@@ -5,12 +5,14 @@ export const SOURCE_COLORS: Record<Source, string> = {
   claude: "#f97316",
   chatgpt: "#10b981",
   "claude-code": "#3b82f6",
+  codex: "#8b5cf6",
 };
 
 export const SOURCE_LABELS: Record<Source, string> = {
   claude: "Claude",
   chatgpt: "ChatGPT",
   "claude-code": "Claude Code",
+  codex: "Codex",
 };
 
 export type GraphView = "session" | "tool";
@@ -88,7 +90,7 @@ export function buildSessionGraph(convs: ConversationSummary[]): Graph {
   return { nodes, edges };
 }
 
-const SOURCES: Source[] = ["claude", "chatgpt", "claude-code"];
+const SOURCES: Source[] = ["claude", "chatgpt", "claude-code", "codex"];
 const RING_GAP = 150;
 const FIRST_RING = 220;
 const PER_RING_BASE = 10;
