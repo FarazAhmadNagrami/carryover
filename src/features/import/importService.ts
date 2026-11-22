@@ -5,10 +5,7 @@ import { parseCodexSession } from "@core/importers/codex";
 import type { Conversation } from "@core/types";
 import type { Api, SessionSource, UpsertStats } from "@/lib/api";
 
-type ImportApi = Pick<
-  Api,
-  "listSessions" | "readSession" | "markSessionsImported" | "saveConversations"
->;
+type ImportApi = Pick<Api, "listSessions" | "readSession" | "markSessionsImported" | "saveConversations">;
 
 const BATCH = 40;
 

@@ -90,7 +90,13 @@ export function ComparePage({ providers, providersLoading, onRefreshProviders }:
               explanations={explanations.byKey[r.runId] ?? []}
               onExplain={(quote) =>
                 explanations.explain(
-                  { key: r.runId, providerId: r.providerId, question: state.prompt, answer: r.text, responseId: r.responseId },
+                  {
+                    key: r.runId,
+                    providerId: r.providerId,
+                    question: state.prompt,
+                    answer: r.text,
+                    responseId: r.responseId,
+                  },
                   quote,
                 )
               }

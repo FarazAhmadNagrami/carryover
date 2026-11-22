@@ -4,16 +4,19 @@ import type { Conversation } from "@core/types";
 import { importExportFiles, importLocalSessions } from "./importService";
 
 const session = (prompt: string) =>
-  JSON.stringify({ type: "user", sessionId: prompt, message: { role: "user", content: prompt }, timestamp: "2026-01-01T00:00:00Z" });
+  JSON.stringify({
+    type: "user",
+    sessionId: prompt,
+    message: { role: "user", content: prompt },
+    timestamp: "2026-01-01T00:00:00Z",
+  });
 
 function fakeApi(files: Record<string, string | Error>) {
   const saved: Conversation[] = [];
   return {
     saved,
     api: {
-      listSessions: vi.fn(async () =>
-        Object.keys(files).map((path, i) => ({ path, mtimeMs: 100 + i, size: 1 })),
-      ),
+      listSessions: vi.fn(async () => Object.keys(files).map((path, i) => ({ path, mtimeMs: 100 + i, size: 1 }))),
       readSession: vi.fn(async (_source: string, path: string) => {
         const v = files[path];
         if (v instanceof Error) throw v;

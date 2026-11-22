@@ -26,7 +26,8 @@ export function useExplanations() {
     try {
       const answer = await api.runPrompt(t.providerId, buildExplainPrompt(t.question, t.answer, quote));
       patch(t.key, id, (e) => ({ ...e, status: "done", answer }));
-      if (t.responseId !== undefined) void api.saveExplanation(t.responseId, t.providerId, quote, answer).catch(() => {});
+      if (t.responseId !== undefined)
+        void api.saveExplanation(t.responseId, t.providerId, quote, answer).catch(() => {});
     } catch (err) {
       patch(t.key, id, (e) => ({ ...e, status: "error", error: errorMessage(err) }));
     }
