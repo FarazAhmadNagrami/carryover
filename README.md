@@ -27,7 +27,9 @@ It doesn't need paid API keys. Carryover uses the CLIs you already have (`claude
 | **Search & timeline** | Full-text search across every imported chat (highlighted matches; the graph filters to results) and a timeline slider to see your history as it was on any day. |
 | **One-click forget** | Remove a chat from Carryover everywhere (graph, search, topics) and never re-import it. Source files are left untouched. |
 | **Prompt library** | Save prompts and rerun them on any models. Explanations can come from a different model than the one that answered. |
-| **Memory graph** | Auto / session / topic / tool views, showing only apps you imported. Claude = orange, ChatGPT = green, Claude Code = blue, Codex = violet. Click a node to read the chat. |
+| **Leaderboard** | Your own win/loss record per model, by subject (coding, writing, research…) and criterion, from consistent judge verdicts; Compare suggests the model that usually wins that kind of prompt. |
+| **Chat handoff** | Hit a usage limit? A model of your choice writes a handoff summary of any chat; edit it and continue in Compare with another model. |
+| **Memory graph** | Auto / session / topic / tool / time / project views, showing only apps you imported. Claude = orange, ChatGPT = green, Claude Code = blue, Codex = violet. Click a node to read the chat. |
 | **Explain this line** | Select text in an answer, click **Explain**; the quote and its explanation appear below. |
 
 ## Getting started
@@ -76,5 +78,5 @@ docs/        architecture + ADRs
 
 ## Roadmap
 
-- **V2: Memory power.** ~~Topic graph~~, ~~search and timeline~~, ~~one-click forget~~ (done), time / project graph views, a built-in MCP server so Claude Desktop and ChatGPT can read your memory, chat handoff between models, one-click forget, search and a timeline.
+- **V2: Memory power.** ~~Topic graph~~, ~~search and timeline~~, ~~one-click forget~~, ~~time / project views~~, ~~chat handoff~~ (done), a built-in MCP server so Claude Desktop and ChatGPT can read your memory, chat handoff between models, one-click forget, search and a timeline.
 - **V3: Intelligence.** Cross-tool conflict detection, a personal leaderboard from judge verdicts, a weekly memory diff, an on-device privacy filter, a prompt library, encrypted backup.

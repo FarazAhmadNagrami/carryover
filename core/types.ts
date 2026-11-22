@@ -115,6 +115,8 @@ export interface JudgeVerdict {
   criteria: JudgeCriterion[];
   /** Extra instructions the user gave the judge, if any. */
   instructions?: string;
+  /** Which provider wrote each answer (response id -> provider id); used by the leaderboard. */
+  contestants?: Record<string, string>;
   overall: { winner: string | "tie" | null; consistent: boolean };
   categories: CategoryVerdict[];
   passes: [JudgePass, JudgePass];

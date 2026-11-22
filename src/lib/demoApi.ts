@@ -182,6 +182,36 @@ export const demoApi: Api = {
   forgetConversation: async (id) => {
     conversations = conversations.filter((c) => c.id !== id);
   },
+  listVerdicts: async () => {
+    const v = (prompt: string, winner: "r1" | "r2", p1: string, p2: string, i: number) => ({
+      comparisonId: i,
+      prompt,
+      createdAt: "2026-11-01T00:00:00Z",
+      verdict: {
+        judgeProviderId: "claude-cli",
+        order: ["r1", "r2"] as [string, string],
+        criteria: defaultCriteria(),
+        overall: { winner, consistent: true },
+        categories: defaultCriteria().map((c) => ({
+          category: c.id,
+          label: c.label,
+          winner,
+          consistent: true,
+          scores: {},
+          reason: "",
+        })),
+        passes: [] as never,
+        contestants: { r1: p1, r2: p2 },
+      },
+    });
+    return [
+      v("Fix this TypeScript bug in my API", "r2", "claude-cli", "codex-cli", 1),
+      v("Refactor this python function", "r2", "claude-cli", "codex-cli", 2),
+      v("Write a cover letter", "r1", "claude-cli", "codex-cli", 3),
+      v("Write a blog post about Rust", "r1", "claude-cli", "codex-cli", 4),
+      v("Compare the pros and cons of SQLite", "r1", "claude-cli", "codex-cli", 5),
+    ];
+  },
   listPrompts: async () => prompts,
   savePrompt: async (name, text) => {
     const id = Math.max(0, ...prompts.map((p) => p.id)) + 1;

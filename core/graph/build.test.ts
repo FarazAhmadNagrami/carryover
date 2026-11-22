@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { ConversationSummary, Source } from "../types";
 import {
   autoView,
+  buildProjectGraph,
   buildSessionGraph,
+  buildTimeGraph,
+  projectName,
   buildTopicGraph,
   buildToolGraph,
   NODE_H,
@@ -157,5 +160,38 @@ describe("autoView", () => {
     expect(autoView(10, true)).toBe("session");
     expect(autoView(75, true)).toBe("topic");
     expect(autoView(75, false)).toBe("tool");
+  });
+});
+
+describe("buildTimeGraph", () => {
+  it("groups by month, oldest first", () => {
+    const g = buildTimeGraph([
+      conv("codex", "2026-03-10T00:00:00Z"),
+      conv("claude", "2026-01-05T00:00:00Z"),
+      conv("codex", "2026-03-20T00:00:00Z"),
+    ]);
+    const hubs = g.nodes.filter((n) => n.kind === "hub");
+    expect(hubs.map((h) => h.id)).toEqual(["month-2026-01", "month-2026-03"]);
+    expect(hubs[1]?.label).toMatch(/· 2$/);
+    expect(overlaps(g.nodes)).toEqual([]);
+  });
+});
+
+describe("buildProjectGraph", () => {
+  it("groups by folder regardless of slash style or case, web chats last", () => {
+    const g = buildProjectGraph([
+      conv("claude-code", "2026-01-01T00:00:00Z", "C:\\dev\\api"),
+      conv("codex", "2026-01-02T00:00:00Z", "c:/dev/api/"),
+      conv("claude-code", "2026-01-03T00:00:00Z", "C:\\dev\\web"),
+      conv("chatgpt", "2026-01-04T00:00:00Z"),
+    ]);
+    const hubs = g.nodes.filter((n) => n.kind === "hub").map((h) => h.label);
+    expect(hubs).toEqual(["api · 2", "web · 1", "No project · 1"]);
+    expect(overlaps(g.nodes)).toEqual([]);
+  });
+
+  it("names projects by their last folder", () => {
+    expect(projectName("C:\\Users\\me\\carryover\\")).toBe("carryover");
+    expect(projectName("/home/me/site")).toBe("site");
   });
 });

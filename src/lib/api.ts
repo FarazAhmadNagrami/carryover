@@ -8,6 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 import { demoApi } from "./demoApi";
 import type { DetectedApp, SetupStep } from "@core/apps/catalog";
 import type { LocalEndpoint } from "@core/providers/endpoint";
+import type { VerdictRecord } from "@core/insights/leaderboard";
 import type { TopicInput, TopicSet } from "@core/topics/topics";
 import type { Conversation, ConversationSummary, DetectedProvider, JudgeVerdict, Message, Source } from "@core/types";
 
@@ -113,6 +114,7 @@ const tauriApi = {
   search: (query: string) => invoke<SearchHit[]>("search", { query }),
   /** Delete a chat from Carryover and never import it again (source files untouched). */
   forgetConversation: (conversationId: number) => invoke<void>("forget_conversation", { conversationId }),
+  listVerdicts: () => invoke<VerdictRecord[]>("list_verdicts"),
   listPrompts: () => invoke<SavedPrompt[]>("list_prompts"),
   savePrompt: (name: string, text: string) => invoke<number>("save_prompt", { name, text }),
   deletePrompt: (id: number) => invoke<void>("delete_prompt", { id }),

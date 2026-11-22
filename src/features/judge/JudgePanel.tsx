@@ -75,9 +75,11 @@ export function JudgePanel({ question, runs, providers, comparisonId }: Props) {
         instructions,
         run: (id, prompt) => api.runPrompt(id, prompt),
       });
-      setVerdict(v);
+      // Record who wrote which answer so the leaderboard can attribute wins.
+      const withContestants = { ...v, contestants: { [a.runId]: a.providerId, [b.runId]: b.providerId } };
+      setVerdict(withContestants);
       setStatus("done");
-      if (comparisonId !== undefined) void api.saveVerdict(comparisonId, v).catch(() => {});
+      if (comparisonId !== undefined) void api.saveVerdict(comparisonId, withContestants).catch(() => {});
     } catch (err) {
       setError(errorMessage(err));
       setStatus("error");

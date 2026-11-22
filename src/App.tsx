@@ -1,10 +1,11 @@
-import { LayoutGrid, Network, Scale } from "lucide-react";
+import { LayoutGrid, Network, Scale, Trophy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Spinner } from "@/components/ui";
 import { api, isDemo, isTauri } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { ComparePage } from "./features/compare/ComparePage";
 import { GraphPage } from "./features/graph/GraphPage";
+import { LeaderboardPage } from "./features/insights/LeaderboardPage";
 import { useAutoSync, useAutoSyncSetting } from "./features/import/useAutoSync";
 import { useProviders } from "./features/providers/useProviders";
 import { ConsentScreen, hasValidConsent, type Consent } from "./features/setup/ConsentScreen";
@@ -13,6 +14,7 @@ import { SetupPage } from "./features/setup/SetupPage";
 const TABS = [
   { id: "compare", label: "Compare", icon: Scale },
   { id: "graph", label: "Memory graph", icon: Network },
+  { id: "leaderboard", label: "Leaderboard", icon: Trophy },
   { id: "apps", label: "Apps & import", icon: LayoutGrid },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
@@ -24,6 +26,7 @@ export default function App() {
   const { providers, loading, error, refresh } = useProviders();
   const autoSync = useAutoSyncSetting();
   const [toast, setToast] = useState<string | null>(null);
+  const [handoffPrompt, setHandoffPrompt] = useState<{ text: string; nonce: number } | null>(null);
   useAutoSync(autoSync.enabled, (message) => {
     setDataVersion((v) => v + 1);
     setToast(message);
@@ -90,11 +93,25 @@ export default function App() {
       {error && <p className="bg-red-500/10 px-6 py-2 text-sm text-destructive">Model detection failed: {error}</p>}
       <main className="min-h-0 flex-1 overflow-auto">
         {tab === "compare" && (
-          <ComparePage providers={providers} providersLoading={loading} onRefreshProviders={refresh} />
+          <ComparePage
+            providers={providers}
+            providersLoading={loading}
+            onRefreshProviders={refresh}
+            incomingPrompt={handoffPrompt}
+          />
         )}
         {tab === "graph" && (
-          <GraphPage refreshKey={dataVersion} onGoImport={() => setTab("apps")} providers={providers} />
+          <GraphPage
+            refreshKey={dataVersion}
+            onGoImport={() => setTab("apps")}
+            providers={providers}
+            onHandoff={(text) => {
+              setHandoffPrompt({ text, nonce: Date.now() });
+              setTab("compare");
+            }}
+          />
         )}
+        {tab === "leaderboard" && <LeaderboardPage providers={providers} />}
         {tab === "apps" && (
           <SetupPage
             providers={providers}

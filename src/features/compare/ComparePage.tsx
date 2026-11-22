@@ -1,4 +1,4 @@
-import { Send, Square } from "lucide-react";
+import { Send, Square, Trophy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isAvailable } from "@core/providers/registry";
 import type { ProviderInfo } from "@core/types";
@@ -10,6 +10,8 @@ import { useExplanations } from "../explain/useExplanations";
 import { JudgePanel } from "../judge/JudgePanel";
 import { LocalityBadge, ProviderPicker } from "../providers/ProviderPicker";
 import { finishedRuns, isRunning, type Run } from "./compareState";
+import { DOMAIN_LABELS, suggestFor } from "@core/insights/leaderboard";
+import { useLeaderboard } from "../insights/LeaderboardPage";
 import { PromptLibrary } from "./PromptLibrary";
 import { useCompare } from "./useCompare";
 
@@ -17,14 +19,22 @@ interface Props {
   providers: ProviderInfo[];
   providersLoading: boolean;
   onRefreshProviders: () => void;
+  /** A prompt handed over from another screen (chat handoff); nonce makes repeats apply. */
+  incomingPrompt?: { text: string; nonce: number } | null;
 }
 
-export function ComparePage({ providers, providersLoading, onRefreshProviders }: Props) {
-  const [prompt, setPrompt] = useState("");
+export function ComparePage({ providers, providersLoading, onRefreshProviders, incomingPrompt }: Props) {
+  const [prompt, setPrompt] = useState(incomingPrompt?.text ?? "");
+  useEffect(() => {
+    if (incomingPrompt) setPrompt(incomingPrompt.text);
+  }, [incomingPrompt]);
   const [selected, setSelected] = useState<string[]>([]);
   const { state, run, cancel } = useCompare();
   const explanations = useExplanations();
   const [explainWith, setExplainWith] = useState<string>("same");
+  const { board } = useLeaderboard(state.comparisonId ?? 0);
+  const suggestion = board && prompt.trim().length > 8 ? suggestFor(prompt, board) : null;
+  const suggested = suggestion ? providers.find((p) => p.id === suggestion.providerId && isAvailable(p)) : undefined;
 
   // Drop selections that became unavailable after a re-detect.
   useEffect(() => {
@@ -79,6 +89,18 @@ export function ComparePage({ providers, providersLoading, onRefreshProviders }:
             <PromptLibrary prompt={prompt} onUse={setPrompt} />
           </div>
         </div>
+        {suggestion && suggested && (
+          <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" role="status">
+            <Trophy className="h-3.5 w-3.5" />
+            For {DOMAIN_LABELS[suggestion.domain]} prompts, {suggested.label} has won {suggestion.wins} of{" "}
+            {suggestion.decided} of your judged comparisons.
+            {!selected.includes(suggested.id) && (
+              <Button variant="outline" size="sm" className="h-6 px-2" onClick={() => toggle(suggested.id)}>
+                Add {suggested.label}
+              </Button>
+            )}
+          </p>
+        )}
       </Card>
 
       {state.runs.length > 0 && (

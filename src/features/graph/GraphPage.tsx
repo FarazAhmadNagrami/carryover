@@ -10,7 +10,7 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { RefreshCw, Trash2, X } from "lucide-react";
+import { ArrowRightLeft, RefreshCw, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { autoView, buildGraph, SOURCE_COLORS, SOURCE_LABELS, type GraphNode, type GraphView } from "@core/graph/build";
 import type { ConversationSummary, Message, ProviderInfo, Source } from "@core/types";
@@ -18,6 +18,7 @@ import { Badge, Button, Card, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
 import { cn, errorMessage } from "@/lib/utils";
 import { startedBy, timelineBounds } from "@core/graph/timeline";
+import { HandoffDialog } from "../handoff/HandoffDialog";
 import { SearchBox } from "./SearchBox";
 import { TimelineSlider } from "./TimelineSlider";
 import { TopicBuilder } from "./TopicBuilder";
@@ -62,15 +63,23 @@ function HubNode({ data }: NodeProps<FlowNode>) {
 const nodeTypes = { session: SessionNode, hub: HubNode };
 
 type ViewChoice = "auto" | GraphView;
-const VIEW_LABELS: Record<GraphView, string> = { session: "Session", topic: "Topic", tool: "Tool" };
+const VIEW_LABELS: Record<GraphView, string> = {
+  session: "Session",
+  topic: "Topic",
+  tool: "Tool",
+  time: "Time",
+  project: "Project",
+};
 
 interface GraphPageProps {
   refreshKey: number;
   onGoImport: () => void;
   providers: ProviderInfo[];
+  /** Continue a chat in Compare with this opening prompt. */
+  onHandoff?: (prompt: string) => void;
 }
 
-export function GraphPage({ refreshKey, onGoImport, providers }: GraphPageProps) {
+export function GraphPage({ refreshKey, onGoImport, providers, onHandoff }: GraphPageProps) {
   const [convs, setConvs] = useState<ConversationSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [choice, setChoice] = useState<ViewChoice>("auto");
@@ -163,6 +172,8 @@ export function GraphPage({ refreshKey, onGoImport, providers }: GraphPageProps)
               <option value="session">Session</option>
               <option value="topic">Topic</option>
               <option value="tool">Tool</option>
+              <option value="time">Time</option>
+              <option value="project">Project</option>
             </select>
           </label>
 
@@ -288,6 +299,8 @@ export function GraphPage({ refreshKey, onGoImport, providers }: GraphPageProps)
             setOpenId(null);
             setReloadKey((k) => k + 1);
           }}
+          providers={providers}
+          onHandoff={onHandoff}
         />
       )}
     </div>
@@ -343,11 +356,16 @@ export function ConversationPanel({
   conv,
   onClose,
   onForgotten,
+  providers = [],
+  onHandoff,
 }: {
   conv?: ConversationSummary;
   onClose: () => void;
   onForgotten: () => void;
+  providers?: ProviderInfo[];
+  onHandoff?: (prompt: string) => void;
 }) {
+  const [handoff, setHandoff] = useState(false);
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [confirmForget, setConfirmForget] = useState(false);
   const [forgetError, setForgetError] = useState<string | null>(null);
@@ -378,6 +396,18 @@ export function ConversationPanel({
           </div>
           {conv.project && <div className="mt-1 truncate text-xs text-muted-foreground">{conv.project}</div>}
         </div>
+        {onHandoff && (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setHandoff((h) => !h)}
+            aria-label="Continue with another model"
+            title="Continue with another model"
+            disabled={!messages?.length}
+          >
+            <ArrowRightLeft className="h-4 w-4" />
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="icon"
@@ -391,6 +421,15 @@ export function ConversationPanel({
           <X className="h-4 w-4" />
         </Button>
       </header>
+      {handoff && onHandoff && messages && (
+        <HandoffDialog
+          conv={conv}
+          messages={messages}
+          providers={providers}
+          onClose={() => setHandoff(false)}
+          onContinue={onHandoff}
+        />
+      )}
       {confirmForget && (
         <div
           role="alertdialog"

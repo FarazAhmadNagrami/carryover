@@ -18,7 +18,7 @@ export const SOURCE_LABELS: Record<Source, string> = {
   antigravity: "Antigravity",
 };
 
-export type GraphView = "session" | "topic" | "tool";
+export type GraphView = "session" | "topic" | "tool" | "time" | "project";
 
 /** Auto mode: few chats read best as sessions; many need grouping. */
 export const AUTO_SESSION_LIMIT = 30;
@@ -238,8 +238,58 @@ export function buildTopicGraph(convs: ConversationSummary[], set: TopicSet): Gr
   return clusterGraph(clusters);
 }
 
+/** Time view: one hub per month of last activity, oldest on the left. */
+export function buildTimeGraph(convs: ConversationSummary[]): Graph {
+  const months = new Map<string, ConversationSummary[]>();
+  for (const c of convs) {
+    const key = c.updatedAt.slice(0, 7); // YYYY-MM
+    months.set(key, [...(months.get(key) ?? []), c]);
+  }
+  const keys = [...months.keys()].sort();
+  return clusterGraph(
+    keys.map((k, i) => ({
+      id: `month-${k}`,
+      label: new Date(`${k}-01T00:00:00Z`).toLocaleDateString(undefined, {
+        year: "numeric",
+        month: "short",
+        timeZone: "UTC",
+      }),
+      color: TOPIC_COLORS[i % TOPIC_COLORS.length]!,
+      convs: months.get(k)!,
+    })),
+  );
+}
+
+/** Last path segment of a working folder, for project hub labels. */
+export function projectName(project: string): string {
+  const parts = project.replace(/[\\/]+$/, "").split(/[\\/]/);
+  return parts[parts.length - 1] || project;
+}
+
+/** Project view: one hub per working folder; chats without one (web chats) together. */
+export function buildProjectGraph(convs: ConversationSummary[]): Graph {
+  const groups = new Map<string, ConversationSummary[]>();
+  for (const c of convs) {
+    const key = c.project ? c.project.toLowerCase().replace(/\\/g, "/").replace(/\/+$/, "") : "";
+    groups.set(key, [...(groups.get(key) ?? []), c]);
+  }
+  const keys = [...groups.keys()].sort((a, b) =>
+    a === "" ? 1 : b === "" ? -1 : groups.get(b)!.length - groups.get(a)!.length || a.localeCompare(b),
+  );
+  return clusterGraph(
+    keys.map((k, i) => ({
+      id: `project-${i}`,
+      label: k === "" ? "No project" : projectName(groups.get(k)![0]!.project!),
+      color: k === "" ? "#94a3b8" : TOPIC_COLORS[i % TOPIC_COLORS.length]!,
+      convs: groups.get(k)!,
+    })),
+  );
+}
+
 export function buildGraph(view: GraphView, convs: ConversationSummary[], topics?: TopicSet | null): Graph {
   if (view === "session") return buildSessionGraph(convs);
+  if (view === "time") return buildTimeGraph(convs);
+  if (view === "project") return buildProjectGraph(convs);
   if (view === "topic" && topics) return buildTopicGraph(convs, topics);
   return buildToolGraph(convs);
 }
