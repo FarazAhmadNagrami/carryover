@@ -12,7 +12,10 @@ use tauri::ipc::Channel;
 use tokio::sync::oneshot;
 
 use crate::apps::{self, DetectedApp, Dirs};
-use crate::db::{ConversationIn, ConversationSummary, Db, MessageDto, ResponseIn, UpsertStats};
+use crate::db::{
+    ConversationIn, ConversationSummary, Db, MessageDto, ResponseIn, TopicInput, TopicSetMeta,
+    UpsertStats,
+};
 use crate::error::{AppError, AppResult};
 use crate::openai_compat::{self, Endpoint};
 use crate::providers::{self, DetectedProvider, OLLAMA_URL, ProviderRef};
@@ -265,6 +268,39 @@ pub fn set_auto_sync(
 #[tauri::command]
 pub fn run_setup_step(app_id: String, step: String) -> AppResult<String> {
     crate::setup::run_step(&app_id, &step).map(String::from)
+}
+
+#[tauri::command]
+pub fn list_topic_inputs(state: State<'_, AppState>) -> AppResult<Vec<TopicInput>> {
+    state.db().topic_inputs()
+}
+
+#[tauri::command]
+pub fn save_topic_set(
+    state: State<'_, AppState>,
+    provider_id: String,
+    provider_label: String,
+    conversation_count: i64,
+    topics: serde_json::Value,
+) -> AppResult<i64> {
+    state
+        .db()
+        .save_topic_set(&provider_id, &provider_label, conversation_count, &topics)
+}
+
+#[tauri::command]
+pub fn list_topic_sets(state: State<'_, AppState>) -> AppResult<Vec<TopicSetMeta>> {
+    state.db().list_topic_sets()
+}
+
+#[tauri::command]
+pub fn get_topic_set(state: State<'_, AppState>, id: i64) -> AppResult<serde_json::Value> {
+    state.db().get_topic_set(id)
+}
+
+#[tauri::command]
+pub fn delete_topic_set(state: State<'_, AppState>, id: i64) -> AppResult<()> {
+    state.db().delete_topic_set(id)
 }
 
 #[tauri::command]

@@ -125,12 +125,26 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE conversations_new RENAME TO conversations;
     CREATE INDEX conversations_updated ON conversations (updated_at DESC);
     "#,
+    // v4: saved topic graphs, one row per build so versions can be compared.
+    r#"
+    CREATE TABLE topic_sets (
+        id                 INTEGER PRIMARY KEY,
+        provider_id        TEXT NOT NULL,
+        provider_label     TEXT NOT NULL,
+        conversation_count INTEGER NOT NULL,
+        topics_json        TEXT NOT NULL,
+        created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    "#,
 ];
+
+/// Characters of the first user message a topic model may see (see core/topics).
+pub const TOPIC_SNIPPET_CHARS: i64 = 200;
 
 pub const SOURCES: [&str; 5] = ["claude", "chatgpt", "claude-code", "codex", "antigravity"];
 
 /// Settings the UI may read and write. Anything else is rejected.
-pub const SETTING_KEYS: [&str; 3] = ["consent", "endpoints", "autoSync"];
+pub const SETTING_KEYS: [&str; 4] = ["consent", "endpoints", "autoSync", "topicConsent"];
 
 // ------------------------------------------------------------------ DTOs
 // Field names match core/types.ts via camelCase.
@@ -178,6 +192,26 @@ pub struct UpsertStats {
     pub inserted: usize,
     pub updated: usize,
     pub unchanged: usize,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicInput {
+    pub conversation_id: i64,
+    pub source: String,
+    pub title: String,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicSetMeta {
+    pub id: i64,
+    pub provider_id: String,
+    pub provider_label: String,
+    pub conversation_count: i64,
+    pub created_at: String,
+    pub topic_count: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -467,6 +501,86 @@ impl Db {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Per conversation: title and the first user message cut to
+    /// TOPIC_SNIPPET_CHARS characters. The cut happens here so longer text
+    /// never leaves the host for topic building.
+    pub fn topic_inputs(&self) -> AppResult<Vec<TopicInput>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.source, c.title,
+                    COALESCE((SELECT substr(m.content, 1, ?1) FROM messages m
+                              WHERE m.conversation_id = c.id AND m.role = 'user'
+                              ORDER BY m.idx LIMIT 1), '')
+             FROM conversations c ORDER BY c.updated_at DESC",
+        )?;
+        let rows = stmt.query_map([TOPIC_SNIPPET_CHARS], |r| {
+            Ok(TopicInput {
+                conversation_id: r.get(0)?,
+                source: r.get(1)?,
+                title: r.get(2)?,
+                snippet: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn save_topic_set(
+        &self,
+        provider_id: &str,
+        provider_label: &str,
+        conversation_count: i64,
+        topics: &serde_json::Value,
+    ) -> AppResult<i64> {
+        if !topics.get("topics").is_some_and(|t| t.is_array()) {
+            return Err(AppError::Invalid(
+                "topic set must have a topics array".into(),
+            ));
+        }
+        self.conn.execute(
+            "INSERT INTO topic_sets (provider_id, provider_label, conversation_count, topics_json) VALUES (?1, ?2, ?3, ?4)",
+            params![provider_id, provider_label, conversation_count, topics.to_string()],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Saved builds, newest first, without their (large) topic lists.
+    pub fn list_topic_sets(&self) -> AppResult<Vec<TopicSetMeta>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, provider_id, provider_label, conversation_count, created_at,
+                    json_array_length(topics_json, '$.topics')
+             FROM topic_sets ORDER BY id DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(TopicSetMeta {
+                id: r.get(0)?,
+                provider_id: r.get(1)?,
+                provider_label: r.get(2)?,
+                conversation_count: r.get(3)?,
+                created_at: r.get(4)?,
+                topic_count: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn get_topic_set(&self, id: i64) -> AppResult<serde_json::Value> {
+        let json: String = self
+            .conn
+            .query_row(
+                "SELECT topics_json FROM topic_sets WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::Invalid("topic graph not found".into()))?;
+        Ok(serde_json::from_str(&json)?)
+    }
+
+    pub fn delete_topic_set(&self, id: i64) -> AppResult<()> {
+        self.conn
+            .execute("DELETE FROM topic_sets WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     #[cfg(test)]
     fn count(&self, table: &str) -> i64 {
         self.conn
@@ -559,6 +673,43 @@ mod tests {
         );
         assert!(db.set_setting("api_key", "x").is_err());
         assert!(db.get_setting("anything").is_err());
+    }
+
+    #[test]
+    fn topic_inputs_cut_the_first_user_message_to_200_chars() {
+        let mut db = Db::open_in_memory().unwrap();
+        let mut c = conv("a", "2026-01-02T00:00:00Z", 2);
+        c.messages[0].content = "é".repeat(500); // multi-byte: cut by characters, not bytes
+        c.messages[1].content = "assistant text must not appear".into();
+        db.upsert_conversations(&[c]).unwrap();
+        let inputs = db.topic_inputs().unwrap();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0].snippet.chars().count(), 200);
+        assert!(!inputs[0].snippet.contains("assistant"));
+        assert_eq!(inputs[0].title, "t-a");
+    }
+
+    #[test]
+    fn saves_lists_and_deletes_topic_set_versions() {
+        let db = Db::open_in_memory().unwrap();
+        let topics = serde_json::json!({"topics": [{"name": "Rust", "description": "", "conversationIds": [1, 2]}]});
+        let first = db
+            .save_topic_set("ollama:llama3.2", "llama3.2 (Ollama)", 2, &topics)
+            .unwrap();
+        let second = db.save_topic_set("codex-cli", "Codex", 2, &topics).unwrap();
+        let list = db.list_topic_sets().unwrap();
+        assert_eq!(
+            list.iter().map(|m| m.id).collect::<Vec<_>>(),
+            [second, first]
+        ); // newest first
+        assert_eq!(list[0].topic_count, 1);
+        assert_eq!(db.get_topic_set(first).unwrap(), topics);
+        db.delete_topic_set(first).unwrap();
+        assert!(db.get_topic_set(first).is_err());
+        assert!(
+            db.save_topic_set("x", "x", 0, &serde_json::json!({"nope": 1}))
+                .is_err()
+        );
     }
 
     #[test]
