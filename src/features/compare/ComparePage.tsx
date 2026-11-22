@@ -10,6 +10,7 @@ import { useExplanations } from "../explain/useExplanations";
 import { JudgePanel } from "../judge/JudgePanel";
 import { LocalityBadge, ProviderPicker } from "../providers/ProviderPicker";
 import { finishedRuns, isRunning, type Run } from "./compareState";
+import { PromptLibrary } from "./PromptLibrary";
 import { useCompare } from "./useCompare";
 
 interface Props {
@@ -23,6 +24,7 @@ export function ComparePage({ providers, providersLoading, onRefreshProviders }:
   const [selected, setSelected] = useState<string[]>([]);
   const { state, run, cancel } = useCompare();
   const explanations = useExplanations();
+  const [explainWith, setExplainWith] = useState<string>("same");
 
   // Drop selections that became unavailable after a re-detect.
   useEffect(() => {
@@ -73,8 +75,30 @@ export function ComparePage({ providers, providersLoading, onRefreshProviders }:
                 : "Pick at least one model."}{" "}
             Ctrl+Enter to send.
           </span>
+          <div className="ml-auto">
+            <PromptLibrary prompt={prompt} onUse={setPrompt} />
+          </div>
         </div>
       </Card>
+
+      {state.runs.length > 0 && (
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          Explain selected lines with
+          <select
+            aria-label="Explain with"
+            className="h-7 rounded-md border border-border bg-card px-2 text-xs text-foreground"
+            value={explainWith}
+            onChange={(e) => setExplainWith(e.target.value)}
+          >
+            <option value="same">the model that answered</option>
+            {providers.filter(isAvailable).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
 
       {state.runs.length > 0 && (
         <div
@@ -92,7 +116,9 @@ export function ComparePage({ providers, providersLoading, onRefreshProviders }:
                 explanations.explain(
                   {
                     key: r.runId,
-                    providerId: r.providerId,
+                    providerId: explainWith === "same" ? r.providerId : explainWith,
+                    providerLabel: providers.find((p) => p.id === (explainWith === "same" ? r.providerId : explainWith))
+                      ?.label,
                     question: state.prompt,
                     answer: r.text,
                     responseId: r.responseId,

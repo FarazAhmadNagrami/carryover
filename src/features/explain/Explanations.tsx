@@ -7,6 +7,8 @@ export interface Explanation {
   status: "running" | "done" | "error";
   answer: string;
   error?: string;
+  /** Model that wrote the explanation. */
+  by?: string;
 }
 
 /** The selected line as a quote, with the explanation underneath. */
@@ -37,6 +39,9 @@ export function Explanations({ items, onRemove }: { items: Explanation[]; onRemo
               </span>
             )}
             {e.status === "done" && e.answer}
+            {e.status === "done" && e.by && (
+              <span className="mt-1 block text-[10px] text-muted-foreground">Explained by {e.by}</span>
+            )}
             {e.status === "error" && <span className="text-destructive">{e.error}</span>}
           </div>
         </li>

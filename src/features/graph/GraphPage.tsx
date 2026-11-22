@@ -11,12 +11,15 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import { RefreshCw, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { autoView, buildGraph, SOURCE_COLORS, SOURCE_LABELS, type GraphNode, type GraphView } from "@core/graph/build";
 import type { ConversationSummary, Message, ProviderInfo, Source } from "@core/types";
 import { Badge, Button, Card, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
 import { cn, errorMessage } from "@/lib/utils";
+import { startedBy, timelineBounds } from "@core/graph/timeline";
+import { SearchBox } from "./SearchBox";
+import { TimelineSlider } from "./TimelineSlider";
 import { TopicBuilder } from "./TopicBuilder";
 import { useTopicSets } from "./useTopicSets";
 
@@ -75,16 +78,28 @@ export function GraphPage({ refreshKey, onGoImport, providers }: GraphPageProps)
   const [openId, setOpenId] = useState<number | null>(null);
   const [openTopic, setOpenTopic] = useState<string | null>(null);
   const topics = useTopicSets();
+  const [matchIds, setMatchIds] = useState<number[] | null>(null);
+  const [cutoff, setCutoff] = useState<number | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const onSearchResults = useCallback((ids: number[] | null) => setMatchIds(ids), []);
   const [building, setBuilding] = useState(false);
 
   useEffect(() => {
     api.listConversations().then(setConvs, (e) => setError(errorMessage(e)));
-  }, [refreshKey]);
+  }, [refreshKey, reloadKey]);
 
   const view: GraphView = choice === "auto" ? autoView(convs?.length ?? 0, !!topics.set) : choice;
   const showBuilder = view === "topic" && (building || (!topics.loading && !topics.set));
 
-  const visible = useMemo(() => (convs ?? []).filter((c) => !hidden.includes(c.source)), [convs, hidden]);
+  const bounds = useMemo(() => timelineBounds(convs ?? []), [convs]);
+  const visible = useMemo(() => {
+    let list = (convs ?? []).filter((c) => !hidden.includes(c.source));
+    if (matchIds) {
+      const set = new Set(matchIds);
+      list = list.filter((c) => set.has(c.id));
+    }
+    return cutoff === null ? list : startedBy(list, cutoff);
+  }, [convs, hidden, matchIds, cutoff]);
   const { nodes, edges } = useMemo(() => {
     const g = buildGraph(view, visible, topics.set);
     const nodes: FlowNode[] = g.nodes.map((n) => ({
@@ -180,6 +195,12 @@ export function GraphPage({ refreshKey, onGoImport, providers }: GraphPageProps)
             </div>
           )}
 
+          <SearchBox onResults={onSearchResults} onOpen={setOpenId} />
+          {matchIds && (
+            <span className="text-xs text-muted-foreground">
+              {visible.length} matching chat{visible.length === 1 ? "" : "s"}
+            </span>
+          )}
           {(Object.keys(SOURCE_COLORS) as Source[])
             .filter((s) => counts(s) > 0)
             .map((s) => (
@@ -238,6 +259,17 @@ export function GraphPage({ refreshKey, onGoImport, providers }: GraphPageProps)
             <MiniMap pannable zoomable nodeColor={(n) => (n.data as { g: GraphNode }).g.color} />
           </ReactFlow>
         )}
+        {bounds && !showBuilder && (
+          <div className="absolute bottom-4 left-1/2 z-10 -translate-x-1/2">
+            <TimelineSlider
+              bounds={bounds}
+              value={cutoff}
+              onChange={setCutoff}
+              shown={visible.length}
+              total={convs.length}
+            />
+          </div>
+        )}
       </div>
       {openTopic && openId === null && (
         <TopicPanel
@@ -249,7 +281,14 @@ export function GraphPage({ refreshKey, onGoImport, providers }: GraphPageProps)
         />
       )}
       {openId !== null && (
-        <ConversationPanel conv={convs.find((c) => c.id === openId)} onClose={() => setOpenId(null)} />
+        <ConversationPanel
+          conv={convs.find((c) => c.id === openId)}
+          onClose={() => setOpenId(null)}
+          onForgotten={() => {
+            setOpenId(null);
+            setReloadKey((k) => k + 1);
+          }}
+        />
       )}
     </div>
   );
@@ -300,8 +339,26 @@ function TopicPanel({
   );
 }
 
-function ConversationPanel({ conv, onClose }: { conv?: ConversationSummary; onClose: () => void }) {
+export function ConversationPanel({
+  conv,
+  onClose,
+  onForgotten,
+}: {
+  conv?: ConversationSummary;
+  onClose: () => void;
+  onForgotten: () => void;
+}) {
   const [messages, setMessages] = useState<Message[] | null>(null);
+  const [confirmForget, setConfirmForget] = useState(false);
+  const [forgetError, setForgetError] = useState<string | null>(null);
+  const forget = async () => {
+    try {
+      await api.forgetConversation(conv!.id);
+      onForgotten();
+    } catch (err) {
+      setForgetError(errorMessage(err));
+    }
+  };
   useEffect(() => {
     setMessages(null);
     if (conv) api.getMessages(conv.id).then(setMessages, () => setMessages([]));
@@ -321,10 +378,41 @@ function ConversationPanel({ conv, onClose }: { conv?: ConversationSummary; onCl
           </div>
           {conv.project && <div className="mt-1 truncate text-xs text-muted-foreground">{conv.project}</div>}
         </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => setConfirmForget(true)}
+          aria-label="Forget this chat"
+          title="Forget this chat"
+        >
+          <Trash2 className="h-4 w-4" />
+        </Button>
         <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close">
           <X className="h-4 w-4" />
         </Button>
       </header>
+      {confirmForget && (
+        <div
+          role="alertdialog"
+          aria-label="Forget this chat?"
+          className="space-y-2 border-b border-border bg-red-500/10 p-4 text-sm"
+        >
+          <p className="font-medium">Forget this chat?</p>
+          <p className="text-xs text-muted-foreground">
+            Removes it from Carryover: the graph, search, topics and future imports. The original file in{" "}
+            {SOURCE_LABELS[conv.source]} is not touched. This can't be undone here.
+          </p>
+          {forgetError && <p className="text-xs text-destructive">{forgetError}</p>}
+          <div className="flex gap-2">
+            <Button variant="destructive" size="sm" onClick={() => void forget()}>
+              Forget
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setConfirmForget(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
       <ol className="flex-1 space-y-3 overflow-y-auto p-4">
         {messages === null ? (
           <Spinner />

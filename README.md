@@ -24,6 +24,9 @@ It doesn't need paid API keys. Carryover uses the CLIs you already have (`claude
 | **Import** | Choose which apps to import: Claude Code sessions, Codex chats (CLI, IDE and desktop app) and Antigravity summaries are read from disk (incremental); Claude and ChatGPT come from their official data exports (drop the `.zip`). |
 | **Date range & auto-sync** | Import only chats active between two dates. Optionally keep imported apps in sync: Carryover watches their chat folders and imports new chats about 20 s after an app goes quiet (costs nothing while idle). |
 | **Topic graph** (V2) | Chats grouped by meaning by a model you choose (Ollama locally, or Claude Code / Codex, which receive only titles and the first 200 characters, after you confirm). Saved and labelled per model so you can compare builds, and rebuilt on demand. |
+| **Search & timeline** | Full-text search across every imported chat (highlighted matches; the graph filters to results) and a timeline slider to see your history as it was on any day. |
+| **One-click forget** | Remove a chat from Carryover everywhere (graph, search, topics) and never re-import it. Source files are left untouched. |
+| **Prompt library** | Save prompts and rerun them on any models. Explanations can come from a different model than the one that answered. |
 | **Memory graph** | Auto / session / topic / tool views, showing only apps you imported. Claude = orange, ChatGPT = green, Claude Code = blue, Codex = violet. Click a node to read the chat. |
 | **Explain this line** | Select text in an answer, click **Explain**; the quote and its explanation appear below. |
 
@@ -73,5 +76,5 @@ docs/        architecture + ADRs
 
 ## Roadmap
 
-- **V2: Memory power.** ~~Topic graph~~ (done), time / project graph views, a built-in MCP server so Claude Desktop and ChatGPT can read your memory, chat handoff between models, one-click forget, search and a timeline.
+- **V2: Memory power.** ~~Topic graph~~, ~~search and timeline~~, ~~one-click forget~~ (done), time / project graph views, a built-in MCP server so Claude Desktop and ChatGPT can read your memory, chat handoff between models, one-click forget, search and a timeline.
 - **V3: Intelligence.** Cross-tool conflict detection, a personal leaderboard from judge verdicts, a weekly memory diff, an on-device privacy filter, a prompt library, encrypted backup.

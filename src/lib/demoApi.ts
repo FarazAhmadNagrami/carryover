@@ -7,7 +7,7 @@ import { defaultCriteria } from "@core/judge/criteria";
 import type { LocalEndpoint } from "@core/providers/endpoint";
 import type { Conversation, ConversationSummary, DetectedProvider, Message, Source } from "@core/types";
 import type { TopicSet } from "@core/topics/topics";
-import type { Api, SessionSource, TopicSetMeta, UpsertStats } from "./api";
+import type { Api, SavedPrompt, SessionSource, TopicSetMeta, UpsertStats } from "./api";
 
 const TOPICS = [
   "Repository overview",
@@ -59,6 +59,14 @@ let endpoints: LocalEndpoint[] = [];
 const settings: Record<string, string> = { consent: JSON.stringify({ version: 1, acceptedAt: "demo" }) };
 
 const topicSets: (TopicSetMeta & { topics: TopicSet })[] = [];
+let prompts: SavedPrompt[] = [
+  {
+    id: 1,
+    name: "Code review",
+    text: "Review this code for bugs and security issues:\n\n",
+    createdAt: "2026-11-01T00:00:00Z",
+  },
+];
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -163,6 +171,26 @@ export const demoApi: Api = {
   },
   onSourcesChanged: async () => () => {},
 
+  search: async (query) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    return conversations
+      .filter((c) => c.title.toLowerCase().includes(q))
+      .slice(0, 50)
+      .map((c) => ({ conversationId: c.id, source: c.source, title: c.title, updatedAt: c.updatedAt, snippet: "" }));
+  },
+  forgetConversation: async (id) => {
+    conversations = conversations.filter((c) => c.id !== id);
+  },
+  listPrompts: async () => prompts,
+  savePrompt: async (name, text) => {
+    const id = Math.max(0, ...prompts.map((p) => p.id)) + 1;
+    prompts = [{ id, name, text, createdAt: new Date().toISOString() }, ...prompts];
+    return id;
+  },
+  deletePrompt: async (id) => {
+    prompts = prompts.filter((p) => p.id !== id);
+  },
   listTopicInputs: async () =>
     conversations.map((c) => ({ conversationId: c.id, source: c.source, title: c.title, snippet: `About ${c.title}` })),
   saveTopicSet: async (providerId, providerLabel, conversationCount, topics) => {

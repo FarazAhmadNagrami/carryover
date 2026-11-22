@@ -15,6 +15,22 @@ import type { Conversation, ConversationSummary, DetectedProvider, JudgeVerdict,
 export type SessionSource = Extract<Source, "claude-code" | "codex" | "antigravity">;
 export type SettingKey = "consent" | "endpoints" | "autoSync" | "topicConsent";
 
+export interface SearchHit {
+  conversationId: number;
+  source: Source;
+  title: string;
+  updatedAt: string;
+  /** Matching text with hits wrapped in [ ]; empty for title-only matches. */
+  snippet: string;
+}
+
+export interface SavedPrompt {
+  id: number;
+  name: string;
+  text: string;
+  createdAt: string;
+}
+
 export interface TopicSetMeta {
   id: number;
   providerId: string;
@@ -93,6 +109,13 @@ const tauriApi = {
     listen<SessionSource>("sources-changed", (e) => cb(e.payload)),
   /** Opens a terminal running an allow-listed setup command; returns the command. */
   runSetupStep: (appId: string, step: SetupStep) => invoke<string>("run_setup_step", { appId, step }),
+
+  search: (query: string) => invoke<SearchHit[]>("search", { query }),
+  /** Delete a chat from Carryover and never import it again (source files untouched). */
+  forgetConversation: (conversationId: number) => invoke<void>("forget_conversation", { conversationId }),
+  listPrompts: () => invoke<SavedPrompt[]>("list_prompts"),
+  savePrompt: (name: string, text: string) => invoke<number>("save_prompt", { name, text }),
+  deletePrompt: (id: number) => invoke<void>("delete_prompt", { id }),
 
   /** Title + first 200 chars of the first user message per chat (cut by the host). */
   listTopicInputs: () => invoke<TopicInput[]>("list_topic_inputs"),

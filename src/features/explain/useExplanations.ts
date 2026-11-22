@@ -8,6 +8,8 @@ interface Target {
   /** Key the explanations are grouped under (one list per response card). */
   key: string;
   providerId: string;
+  /** Shown under the explanation ("Explained by Codex"). */
+  providerLabel?: string;
   question: string;
   answer: string;
   responseId?: number;
@@ -22,7 +24,10 @@ export function useExplanations() {
 
   const explain = useCallback(async (t: Target, quote: string) => {
     const id = crypto.randomUUID();
-    setByKey((s) => ({ ...s, [t.key]: [...(s[t.key] ?? []), { id, quote, status: "running", answer: "" }] }));
+    setByKey((s) => ({
+      ...s,
+      [t.key]: [...(s[t.key] ?? []), { id, quote, status: "running", answer: "", by: t.providerLabel }],
+    }));
     try {
       const answer = await api.runPrompt(t.providerId, buildExplainPrompt(t.question, t.answer, quote));
       patch(t.key, id, (e) => ({ ...e, status: "done", answer }));
