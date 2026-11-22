@@ -2,7 +2,7 @@
 // expects it (src-tauri/binaries/carryover-mcp-<target-triple>[.exe]).
 // The installer then places it next to Carryover.exe, where the app looks.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,10 +13,7 @@ const ext = process.platform === "win32" ? ".exe" : "";
 
 const target = join(root, "binaries", `carryover-mcp-${triple}${ext}`);
 
-// tauri-build checks that the sidecar exists, even while building the sidecar
-// itself, so leave an empty placeholder until the real one is copied in.
-mkdirSync(dirname(target), { recursive: true });
-if (!existsSync(target)) writeFileSync(target, "");
+// build.rs leaves an empty placeholder at `target` so this build can start.
 execFileSync("cargo", ["build", "--release", "--bin", "carryover-mcp"], { cwd: root, stdio: "inherit" });
 copyFileSync(join(root, "target", "release", `carryover-mcp${ext}`), target);
 console.log(`carryover-mcp ready for ${triple}`);

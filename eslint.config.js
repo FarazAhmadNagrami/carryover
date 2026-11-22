@@ -16,6 +16,11 @@ export default tseslint.config(
     },
   },
   {
+    // Build scripts run in Node.
+    files: ["scripts/**/*.mjs"],
+    languageOptions: { globals: { process: "readonly", console: "readonly" } },
+  },
+  {
     // core/ must stay pure: no host, UI or Node imports outside tests.
     files: ["core/**/*.ts"],
     ignores: ["core/**/*.test.ts"],
