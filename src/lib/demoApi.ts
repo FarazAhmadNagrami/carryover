@@ -7,7 +7,8 @@ import { defaultCriteria } from "@core/judge/criteria";
 import type { LocalEndpoint } from "@core/providers/endpoint";
 import type { Conversation, ConversationSummary, DetectedProvider, Message, Source } from "@core/types";
 import type { TopicSet } from "@core/topics/topics";
-import type { Api, SavedPrompt, SessionSource, TopicSetMeta, UpsertStats } from "./api";
+import type { Fact } from "@core/memory/memory";
+import type { Api, MemoryTarget, SavedPrompt, SessionSource, TopicSetMeta, UpsertStats } from "./api";
 
 const TOPICS = [
   "Repository overview",
@@ -59,6 +60,8 @@ let endpoints: LocalEndpoint[] = [];
 const settings: Record<string, string> = { consent: JSON.stringify({ version: 1, acceptedAt: "demo" }) };
 
 const topicSets: (TopicSetMeta & { topics: TopicSet })[] = [];
+let facts: Fact[] = [];
+const memoryFiles: Record<MemoryTarget, string | null> = { "claude-code": null, codex: null };
 let prompts: SavedPrompt[] = [
   {
     id: 1,
@@ -109,6 +112,41 @@ function fakeReply(providerId: string, prompt: string): string {
     return JSON.stringify({
       topics: Object.entries(groups).map(([name, chats]) => ({ name, description: name, chats })),
     });
+  }
+  if (prompt.includes("building a long-term memory of a person")) {
+    const keys = [...prompt.matchAll(/^### (c\d+):/gm)].map((m) => m[1]!);
+    return JSON.stringify({
+      facts: [
+        {
+          text: "Prefers TypeScript and Rust for side projects",
+          category: "preference",
+          confidence: 0.85,
+          chats: keys.slice(0, 2),
+        },
+        {
+          text: "Is building a local-first app called Carryover",
+          category: "project",
+          confidence: 0.9,
+          chats: keys.slice(0, 3),
+        },
+        { text: "Uses Windows with a touchpad", category: "tool", confidence: 0.6, chats: keys.slice(1, 2) },
+        { text: "Prefers tabs for indentation", category: "preference", confidence: 0.5, chats: keys.slice(2, 3) },
+        { text: "Prefers spaces for indentation", category: "preference", confidence: 0.7, chats: keys.slice(3, 4) },
+      ].filter((f) => f.chats.length),
+    });
+  }
+  if (prompt.includes("List everything you know about me")) {
+    // Only the memory pack (if included) has "- " lines; answer from it.
+    const known = prompt
+      .split("\n")
+      .filter((l) => l.startsWith("- "))
+      .map((l) => l.replace(/ _\(from .*\)_$/, ""));
+    return known.length ? known.join("\n") : "I don't know anything about you yet.";
+  }
+  if (prompt.includes("Find pairs that contradict")) {
+    const tabs = prompt.match(/^(f\d+): Prefers tabs/m)?.[1];
+    const spaces = prompt.match(/^(f\d+): Prefers spaces/m)?.[1];
+    return JSON.stringify({ conflicts: tabs && spaces ? [{ a: tabs, b: spaces, reason: "Tabs vs spaces" }] : [] });
   }
   if (prompt.includes("Selected line to explain"))
     return "In plain words: this line means the answer is choosing the simpler option first.";
@@ -211,6 +249,48 @@ export const demoApi: Api = {
       v("Write a blog post about Rust", "r1", "claude-cli", "codex-cli", 4),
       v("Compare the pros and cons of SQLite", "r1", "claude-cli", "codex-cli", 5),
     ];
+  },
+  memoryInputs: async () =>
+    conversations.slice(0, 12).map((c) => ({
+      conversationId: c.id,
+      source: c.source,
+      title: c.title,
+      updatedAt: c.updatedAt,
+      userText: `My question about ${c.title}. Contact me at demo@example.com`,
+    })),
+  markMemoryProcessed: async () => {},
+  saveFacts: async (next) => {
+    let id = Math.max(0, ...facts.map((f) => f.id)) + 1;
+    const ids = next.map(() => id++);
+    facts = [...next.map((f, i) => ({ ...f, id: ids[i]!, status: "pending" as const })), ...facts];
+    return ids;
+  },
+  listFacts: async () => facts,
+  setFactStatus: async (id, status) => {
+    facts = facts.map((f) => (f.id === id ? { ...f, status } : f));
+  },
+  updateFactText: async (id, text) => {
+    facts = facts.map((f) => (f.id === id ? { ...f, text } : f));
+  },
+  deleteFact: async (id) => {
+    facts = facts.filter((f) => f.id !== id);
+  },
+  memoryFileStatus: async (target) => ({
+    path: target === "codex" ? "~/.codex/AGENTS.md" : "~/.claude/CLAUDE.md",
+    exists: memoryFiles[target] !== null,
+    section: memoryFiles[target],
+  }),
+  writeMemoryFile: async (target, section) => {
+    memoryFiles[target] = section;
+    return target === "codex" ? "~/.codex/AGENTS.md" : "~/.claude/CLAUDE.md";
+  },
+  removeMemorySection: async (target) => {
+    memoryFiles[target] = null;
+  },
+  mcpInfo: async () => ({ serverPath: "C:\\Program Files\\Carryover\\carryover-mcp.exe", dbPath: "(demo)" }),
+  createBackup: async () => ({ path: "Downloads/carryover-backup-demo.carryover", bytes: 1_048_576 }),
+  restoreBackup: async () => {
+    throw new Error("Restore isn't available in the browser preview.");
   },
   listPrompts: async () => prompts,
   savePrompt: async (name, text) => {

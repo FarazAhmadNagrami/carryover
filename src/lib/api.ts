@@ -9,12 +9,14 @@ import { demoApi } from "./demoApi";
 import type { DetectedApp, SetupStep } from "@core/apps/catalog";
 import type { LocalEndpoint } from "@core/providers/endpoint";
 import type { VerdictRecord } from "@core/insights/leaderboard";
+import type { Fact, FactStatus, MemoryInput, NewFact } from "@core/memory/memory";
 import type { TopicInput, TopicSet } from "@core/topics/topics";
 import type { Conversation, ConversationSummary, DetectedProvider, JudgeVerdict, Message, Source } from "@core/types";
 
 /** Local agent tools whose session folders Carryover can read. */
 export type SessionSource = Extract<Source, "claude-code" | "codex" | "antigravity">;
-export type SettingKey = "consent" | "endpoints" | "autoSync" | "topicConsent";
+export type SettingKey = "consent" | "endpoints" | "autoSync" | "topicConsent" | "memoryConsent";
+export type MemoryTarget = "claude-code" | "codex";
 
 export interface SearchHit {
   conversationId: number;
@@ -30,6 +32,18 @@ export interface SavedPrompt {
   name: string;
   text: string;
   createdAt: string;
+}
+
+export interface MemoryFileStatus {
+  path: string;
+  exists: boolean;
+  /** Text inside the Carryover section, if present. */
+  section: string | null;
+}
+
+export interface McpInfo {
+  serverPath: string | null;
+  dbPath: string;
 }
 
 export interface TopicSetMeta {
@@ -115,6 +129,25 @@ const tauriApi = {
   /** Delete a chat from Carryover and never import it again (source files untouched). */
   forgetConversation: (conversationId: number) => invoke<void>("forget_conversation", { conversationId }),
   listVerdicts: () => invoke<VerdictRecord[]>("list_verdicts"),
+
+  /** Title + the user's own messages (max 1,500 chars, cut by the host) per chat. */
+  memoryInputs: (onlyNew: boolean) => invoke<MemoryInput[]>("memory_inputs", { onlyNew }),
+  markMemoryProcessed: (conversationIds: number[]) => invoke<void>("mark_memory_processed", { conversationIds }),
+  saveFacts: (facts: NewFact[]) => invoke<number[]>("save_facts", { facts }),
+  listFacts: () => invoke<Fact[]>("list_facts"),
+  setFactStatus: (id: number, status: FactStatus) => invoke<void>("set_fact_status", { id, status }),
+  updateFactText: (id: number, text: string) => invoke<void>("update_fact_text", { id, text }),
+  deleteFact: (id: number) => invoke<void>("delete_fact", { id }),
+  memoryFileStatus: (target: MemoryTarget) => invoke<MemoryFileStatus>("memory_file_status", { target }),
+  /** Writes only Carryover's marked section; returns the file path. */
+  writeMemoryFile: (target: MemoryTarget, section: string) => invoke<string>("write_memory_file", { target, section }),
+  removeMemorySection: (target: MemoryTarget) => invoke<void>("remove_memory_section", { target }),
+  mcpInfo: () => invoke<McpInfo>("mcp_info"),
+  /** Encrypted backup of everything, written to the Downloads folder. */
+  createBackup: (password: string) => invoke<{ path: string; bytes: number }>("create_backup", { password }),
+  /** Restore from backup bytes (sent raw, not as JSON); the page should reload afterwards. */
+  restoreBackup: (bytes: Uint8Array, password: string) =>
+    invoke<void>("restore_backup", bytes, { headers: { "x-carryover-password": password } }),
   listPrompts: () => invoke<SavedPrompt[]>("list_prompts"),
   savePrompt: (name: string, text: string) => invoke<number>("save_prompt", { name, text }),
   deletePrompt: (id: number) => invoke<void>("delete_prompt", { id }),

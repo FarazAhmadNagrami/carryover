@@ -1,4 +1,4 @@
-import { LayoutGrid, Network, Scale, Trophy } from "lucide-react";
+import { Brain, LayoutGrid, Network, Scale, Trophy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Spinner } from "@/components/ui";
 import { api, isDemo, isTauri } from "@/lib/api";
@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { ComparePage } from "./features/compare/ComparePage";
 import { GraphPage } from "./features/graph/GraphPage";
 import { LeaderboardPage } from "./features/insights/LeaderboardPage";
+import { MemoryPage } from "./features/memory/MemoryPage";
 import { useAutoSync, useAutoSyncSetting } from "./features/import/useAutoSync";
 import { useProviders } from "./features/providers/useProviders";
 import { ConsentScreen, hasValidConsent, type Consent } from "./features/setup/ConsentScreen";
@@ -14,6 +15,7 @@ import { SetupPage } from "./features/setup/SetupPage";
 const TABS = [
   { id: "compare", label: "Compare", icon: Scale },
   { id: "graph", label: "Memory graph", icon: Network },
+  { id: "memory", label: "Memory", icon: Brain },
   { id: "leaderboard", label: "Leaderboard", icon: Trophy },
   { id: "apps", label: "Apps & import", icon: LayoutGrid },
 ] as const;
@@ -112,6 +114,7 @@ export default function App() {
           />
         )}
         {tab === "leaderboard" && <LeaderboardPage providers={providers} />}
+        {tab === "memory" && <MemoryPage providers={providers} />}
         {tab === "apps" && (
           <SetupPage
             providers={providers}

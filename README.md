@@ -11,7 +11,7 @@ Carryover is a local-first desktop app that:
 
 It doesn't need paid API keys. Carryover uses the CLIs you already have (`claude`, `codex`, `gemini`), local models through [Ollama](https://ollama.com), and any OpenAI-compatible server on your machine, including your own fine-tuned models. Everything is stored locally in SQLite. The only time data leaves your machine is when you send a prompt to an online app; Carryover names the company it goes to before you send, and on-device models are marked **Local**.
 
-> Status: **Version 1** complete, **Version 2** in progress (topic graph done). See the [roadmap](#roadmap).
+> Status: **Versions 1–3 complete**, including the memory-transfer benchmark. See the [roadmap](#roadmap).
 
 ## Features (V1)
 
@@ -29,6 +29,10 @@ It doesn't need paid API keys. Carryover uses the CLIs you already have (`claude
 | **Prompt library** | Save prompts and rerun them on any models. Explanations can come from a different model than the one that answered. |
 | **Leaderboard** | Your own win/loss record per model, by subject (coding, writing, research…) and criterion, from consistent judge verdicts; Compare suggests the model that usually wins that kind of prompt. |
 | **Chat handoff** | Hit a usage limit? A model of your choice writes a handoff summary of any chat; edit it and continue in Compare with another model. |
+| **Memory** (V2/V3) | A model you choose extracts short facts about you from **your own messages only** (privacy-filtered, max 1,500 chars per chat). Review what it learned each week, approve or reject, resolve conflicts between apps (older facts fade), and see how much better a model knows you with your memory (transfer test). |
+| **Share memory** | Approved memories go into Claude Code's `CLAUDE.md` / Codex's `AGENTS.md` (a marked section, with preview, backup and undo), to the clipboard for Claude and ChatGPT, by dragging a topic onto an app, or live through the built-in **MCP server** (approved facts and chat titles only). |
+| **Privacy filter** | Removes emails, phone numbers, keys and tokens, card numbers, public IPs and user names locally before anything is sent or shared. |
+| **Encrypted backup** | Everything in one password-locked file (Argon2id + XChaCha20-Poly1305), and restore with a safety copy. |
 | **Memory graph** | Auto / session / topic / tool / time / project views, showing only apps you imported. Claude = orange, ChatGPT = green, Claude Code = blue, Codex = violet. Click a node to read the chat. |
 | **Explain this line** | Select text in an answer, click **Explain**; the quote and its explanation appear below. |
 
@@ -78,5 +82,4 @@ docs/        architecture + ADRs
 
 ## Roadmap
 
-- **V2: Memory power.** ~~Topic graph~~, ~~search and timeline~~, ~~one-click forget~~, ~~time / project views~~, ~~chat handoff~~ (done), a built-in MCP server so Claude Desktop and ChatGPT can read your memory, chat handoff between models, one-click forget, search and a timeline.
-- **V3: Intelligence.** Cross-tool conflict detection, a personal leaderboard from judge verdicts, a weekly memory diff, an on-device privacy filter, a prompt library, encrypted backup.
+All planned features are built: V1 (compare, judge, import, graph, explain), V2 (topic/time/project graphs, MCP server, drag-to-transfer, chat handoff, forget, search and timeline) and V3 (conflict detection with time decay, leaderboard, weekly memory review, privacy filter, prompt library, encrypted backup, explain with another model), plus the memory-transfer benchmark. Ideas next: embedding-based topics with Ollama, signed release builds, and packaging `carryover-mcp` as a Tauri sidecar.

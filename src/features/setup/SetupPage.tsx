@@ -8,6 +8,7 @@ import { Badge, Button, Card, Spinner } from "@/components/ui";
 import { api, type SessionSource } from "@/lib/api";
 import { cn, errorMessage } from "@/lib/utils";
 import { ExportDropCard } from "../import/ExportDropCard";
+import { BackupCard } from "./BackupCard";
 import { importLocalSessions, type SessionImportResult } from "../import/importService";
 import { dayEnd, dayStart, validateRange, type DateRange } from "@core/importers/range";
 import { useSetupData } from "./useSetupData";
@@ -62,6 +63,8 @@ export function SetupPage({ providers, refreshProviders, dataVersion, onImported
       />
 
       <EndpointsCard endpoints={endpoints} onSave={saveEndpoints} />
+
+      <BackupCard />
     </div>
   );
 }

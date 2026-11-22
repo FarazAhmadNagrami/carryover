@@ -1,14 +1,5 @@
 import "@xyflow/react/dist/style.css";
-import {
-  Background,
-  Handle,
-  MiniMap,
-  Position,
-  ReactFlow,
-  type Edge,
-  type Node,
-  type NodeProps,
-} from "@xyflow/react";
+import { Background, Handle, MiniMap, Position, ReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import { ArrowRightLeft, RefreshCw, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { autoView, buildGraph, SOURCE_COLORS, SOURCE_LABELS, type GraphNode, type GraphView } from "@core/graph/build";
@@ -22,6 +13,7 @@ import { SearchBox } from "./SearchBox";
 import { TimelineSlider } from "./TimelineSlider";
 import { TopicBuilder } from "./TopicBuilder";
 import { ZoomBar } from "./ZoomBar";
+import { TRANSFER_TARGETS, TransferDialog, type TransferTarget } from "../memory/TransferDialog";
 import { useTopicSets } from "./useTopicSets";
 
 type FlowNode = Node<{ g: GraphNode }>;
@@ -86,6 +78,8 @@ export function GraphPage({ refreshKey, onGoImport, providers, onHandoff }: Grap
   const [hidden, setHidden] = useState<Source[]>([]);
   const [openId, setOpenId] = useState<number | null>(null);
   const [openTopic, setOpenTopic] = useState<string | null>(null);
+  const [transfer, setTransfer] = useState<{ topic: string; target: TransferTarget } | null>(null);
+  const [draggingTopic, setDraggingTopic] = useState(false);
   const topics = useTopicSets();
   const [matchIds, setMatchIds] = useState<number[] | null>(null);
   const [cutoff, setCutoff] = useState<number | null>(null);
@@ -248,6 +242,20 @@ export function GraphPage({ refreshKey, onGoImport, providers, onHandoff }: Grap
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
+            onNodeDragStart={(_, n) => setDraggingTopic(!!n.data.g.topic)}
+            onNodeDragStop={(e, n) => {
+              setDraggingTopic(false);
+              const topic = n.data.g.topic;
+              if (!topic) return;
+              // Dropped on one of the "send to app" targets?
+              const point = "changedTouches" in e ? e.changedTouches[0] : e;
+              if (!point) return;
+              const hit = document
+                .elementsFromPoint(point.clientX, point.clientY)
+                .find((el) => el instanceof HTMLElement && el.dataset.dropTarget);
+              const target = (hit as HTMLElement | undefined)?.dataset.dropTarget as TransferTarget | undefined;
+              if (target) setTransfer({ topic, target });
+            }}
             onNodeClick={(_, n) => {
               const g = n.data.g;
               if (g.conversationId !== undefined) setOpenId(g.conversationId);
@@ -271,6 +279,26 @@ export function GraphPage({ refreshKey, onGoImport, providers, onHandoff }: Grap
             <MiniMap pannable zoomable nodeColor={(n) => (n.data as { g: GraphNode }).g.color} />
           </ReactFlow>
         )}
+        {view === "topic" && !showBuilder && topics.set && (
+          <div
+            className="absolute right-4 top-16 z-10 w-48 space-y-1.5 rounded-md border border-border bg-card/95 p-2 text-xs shadow-sm"
+            aria-label="Send a topic to an app"
+          >
+            <p className="text-muted-foreground">Drag a topic here to send its memories:</p>
+            {TRANSFER_TARGETS.map((t) => (
+              <div
+                key={t.id}
+                data-drop-target={t.id}
+                className={cn(
+                  "rounded-md border border-dashed border-border px-2 py-2 transition-colors",
+                  draggingTopic && "border-primary bg-accent",
+                )}
+              >
+                <span className="font-medium">{t.label}</span> <span className="text-muted-foreground">· {t.hint}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {bounds && !showBuilder && (
           <div className="absolute bottom-4 left-1/2 z-10 -translate-x-1/2">
             <TimelineSlider
@@ -290,6 +318,14 @@ export function GraphPage({ refreshKey, onGoImport, providers, onHandoff }: Grap
           members={topicMembers}
           onOpen={setOpenId}
           onClose={() => setOpenTopic(null)}
+        />
+      )}
+      {transfer && (
+        <TransferDialog
+          topic={transfer.topic}
+          target={transfer.target}
+          conversationIds={topics.set?.topics.find((t) => t.name === transfer.topic)?.conversationIds ?? []}
+          onClose={() => setTransfer(null)}
         />
       )}
       {openId !== null && (

@@ -35,12 +35,7 @@ export function ZoomBar() {
       role="group"
       aria-label="Zoom"
     >
-      <button
-        className={btn}
-        onClick={() => void zoomOut()}
-        aria-label="Zoom out"
-        title="Zoom out (Ctrl −)"
-      >
+      <button className={btn} onClick={() => void zoomOut()} aria-label="Zoom out" title="Zoom out (Ctrl −)">
         <Minus className="h-3.5 w-3.5" />
       </button>
       <input
@@ -52,21 +47,11 @@ export function ZoomBar() {
         onChange={(e) => void zoomTo(fromSlider(Number(e.target.value)))}
         className="w-28 accent-current"
       />
-      <button
-        className={btn}
-        onClick={() => void zoomIn()}
-        aria-label="Zoom in"
-        title="Zoom in (Ctrl +)"
-      >
+      <button className={btn} onClick={() => void zoomIn()} aria-label="Zoom in" title="Zoom in (Ctrl +)">
         <Plus className="h-3.5 w-3.5" />
       </button>
       <span className="w-10 text-center tabular-nums text-muted-foreground">{Math.round(zoom * 100)}%</span>
-      <button
-        className={btn}
-        onClick={() => void fitView()}
-        aria-label="Fit to screen"
-        title="Fit (Ctrl 0)"
-      >
+      <button className={btn} onClick={() => void fitView()} aria-label="Fit to screen" title="Fit (Ctrl 0)">
         <Maximize className="h-3.5 w-3.5" />
       </button>
     </div>
