@@ -70,6 +70,10 @@ vi.mock("@/lib/api", () => ({
     writeMemoryFile: (...a: unknown[]) => calls.writeMemoryFile(...(a as [])),
     removeMemorySection: async () => {},
     mcpInfo: async () => ({ serverPath: "C:/app/carryover-mcp.exe", dbPath: "x" }),
+    actionPlan: async (a: { client?: string }) => ({
+      command: `${a.client === "codex" ? "codex" : "claude"} mcp add carryover -- "C:/app/carryover-mcp.exe"`,
+    }),
+    runAction: async () => ({}),
   },
 }));
 

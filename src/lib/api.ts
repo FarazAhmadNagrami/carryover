@@ -15,7 +15,18 @@ import type { Conversation, ConversationSummary, DetectedProvider, JudgeVerdict,
 
 /** Local agent tools whose session folders Carryover can read. */
 export type SessionSource = Extract<Source, "claude-code" | "codex" | "antigravity">;
-export type SettingKey = "consent" | "endpoints" | "autoSync" | "topicConsent" | "memoryConsent";
+/** Actions a Play button can ask the host to run. The host builds the command. */
+export type RunAction =
+  | { kind: "setup"; appId: string; step: SetupStep }
+  | { kind: "mcpAdd"; client: "claude-code" | "codex" }
+  | { kind: "openApp"; app: string; conversationId?: number };
+export interface ActionPlan {
+  command?: string | null;
+  dir?: string | null;
+  url?: string | null;
+}
+
+export type SettingKey = "consent" | "endpoints" | "autoSync" | "topicConsent" | "memoryConsent" | "chatLinks";
 export type MemoryTarget = "claude-code" | "codex";
 
 export interface SearchHit {
@@ -124,6 +135,10 @@ const tauriApi = {
     listen<SessionSource>("sources-changed", (e) => cb(e.payload)),
   /** Opens a terminal running an allow-listed setup command; returns the command. */
   runSetupStep: (appId: string, step: SetupStep) => invoke<string>("run_setup_step", { appId, step }),
+  /** What a Play button would run (built by the host from its allow-list). */
+  actionPlan: (action: RunAction) => invoke<ActionPlan>("action_plan", { action }),
+  /** Run it, after the user approved it. */
+  runAction: (action: RunAction) => invoke<ActionPlan>("run_action", { action }),
 
   search: (query: string) => invoke<SearchHit[]>("search", { query }),
   /** Delete a chat from Carryover and never import it again (source files untouched). */

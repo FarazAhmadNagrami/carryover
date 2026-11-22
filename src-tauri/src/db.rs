@@ -203,12 +203,13 @@ pub const TOPIC_SNIPPET_CHARS: i64 = 200;
 pub const SOURCES: [&str; 5] = ["claude", "chatgpt", "claude-code", "codex", "antigravity"];
 
 /// Settings the UI may read and write. Anything else is rejected.
-pub const SETTING_KEYS: [&str; 5] = [
+pub const SETTING_KEYS: [&str; 6] = [
     "consent",
     "endpoints",
     "autoSync",
     "topicConsent",
     "memoryConsent",
+    "chatLinks",
 ];
 
 // ------------------------------------------------------------------ DTOs
@@ -595,6 +596,19 @@ impl Db {
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Working folder a chat ran in, if it had one (Claude Code, Codex).
+    pub fn conversation_project(&self, id: i64) -> AppResult<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT project FROM conversations WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten())
     }
 
     pub fn get_messages(&self, conversation_id: i64) -> AppResult<Vec<MessageDto>> {
@@ -1433,18 +1447,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let live = dir.path().join("carryover.db");
         let mut db = Db::open(&live).unwrap();
-        db.upsert_conversations(&[conv("current", "2026-01-02T00:00:00Z", 1)]).unwrap();
+        db.upsert_conversations(&[conv("current", "2026-01-02T00:00:00Z", 1)])
+            .unwrap();
 
         let other_path = dir.path().join("other.db");
         {
             let mut other = Db::open(&other_path).unwrap();
-            other.upsert_conversations(&[conv("from-backup", "2026-01-03T00:00:00Z", 1)]).unwrap();
+            other
+                .upsert_conversations(&[conv("from-backup", "2026-01-03T00:00:00Z", 1)])
+                .unwrap();
         }
         db.swap_in(&live, &other_path).unwrap();
 
-        let ids: Vec<String> = db.list_conversations().unwrap().into_iter().map(|c| c.external_id).collect();
+        let ids: Vec<String> = db
+            .list_conversations()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.external_id)
+            .collect();
         assert_eq!(ids, ["from-backup"]);
-        assert!(live.with_extension("db.before-restore").exists(), "old data is kept");
+        assert!(
+            live.with_extension("db.before-restore").exists(),
+            "old data is kept"
+        );
         assert_eq!(db.schema_version().unwrap(), MIGRATIONS.len());
     }
 

@@ -414,21 +414,56 @@ pub struct McpInfo {
     db_path: String,
 }
 
-#[tauri::command]
-pub fn mcp_info() -> McpInfo {
-    let exe = std::env::current_exe().ok();
+/// The MCP server binary next to the app, if it was built / shipped.
+fn mcp_server_path() -> Option<String> {
     let name = if cfg!(windows) {
         "carryover-mcp.exe"
     } else {
         "carryover-mcp"
     };
-    let server = exe
+    std::env::current_exe()
+        .ok()
         .and_then(|e| e.parent().map(|d| d.join(name)))
-        .filter(|p| p.exists());
+        .filter(|p| p.exists())
+        .map(|p| p.display().to_string())
+}
+
+#[tauri::command]
+pub fn mcp_info() -> McpInfo {
     McpInfo {
-        server_path: server.map(|p| p.display().to_string()),
+        server_path: mcp_server_path(),
         db_path: crate::mcp::default_db_path().display().to_string(),
     }
+}
+
+fn plan_action(
+    state: &AppState,
+    action: &crate::setup::RunAction,
+) -> AppResult<crate::setup::ActionPlan> {
+    let server = mcp_server_path();
+    crate::setup::plan(action, server.as_deref(), |id| {
+        state.db().conversation_project(id).ok().flatten()
+    })
+}
+
+/// What a Play button would run, shown to the user before they approve it.
+#[tauri::command]
+pub fn action_plan(
+    state: State<'_, AppState>,
+    action: crate::setup::RunAction,
+) -> AppResult<crate::setup::ActionPlan> {
+    plan_action(&state, &action)
+}
+
+/// Run an allow-listed action after the user approved it in the UI.
+#[tauri::command]
+pub fn run_action(
+    state: State<'_, AppState>,
+    action: crate::setup::RunAction,
+) -> AppResult<crate::setup::ActionPlan> {
+    let plan = plan_action(&state, &action)?;
+    crate::setup::run(&plan)?;
+    Ok(plan)
 }
 
 #[tauri::command]

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { renderMemoryPack } from "@core/memory/insights";
 import type { Fact } from "@core/memory/memory";
 import { Button, Card } from "@/components/ui";
+import { RunCommand } from "@/components/RunCommand";
 import { api, type McpInfo, type MemoryFileStatus, type MemoryTarget } from "@/lib/api";
 import { errorMessage } from "@/lib/utils";
 
@@ -152,16 +153,23 @@ export function ShareCard({ facts, pack, title }: { facts: Fact[]; pack?: string
             !mcp.serverPath &&
             " The carryover-mcp program wasn't found next to the app; build it with `cargo build --bin carryover-mcp`."}
         </p>
-        {[
-          { label: "Claude Code", cmd: `claude mcp add carryover -- "${server}"` },
-          { label: "Codex", cmd: `codex mcp add carryover -- "${server}"` },
-        ].map((x) => (
-          <div key={x.label} className="flex items-center gap-2">
-            <span className="w-24 shrink-0 text-xs">{x.label}</span>
-            <code className="flex-1 truncate rounded bg-muted px-2 py-1 text-xs">{x.cmd}</code>
-            <CopyButton text={x.cmd} label="Copy" />
-          </div>
-        ))}
+        {mcp?.serverPath &&
+          (
+            [
+              { label: "Claude Code", client: "claude-code" },
+              { label: "Codex", client: "codex" },
+            ] as const
+          ).map((x) => (
+            <div key={x.label} className="flex items-start gap-2">
+              <span className="w-24 shrink-0 pt-1 text-xs">{x.label}</span>
+              <RunCommand
+                action={{ kind: "mcpAdd", client: x.client }}
+                notes={[
+                  `It registers Carryover's memory server with ${x.label}. Remove it any time with "${x.client === "codex" ? "codex" : "claude"} mcp remove carryover".`,
+                ]}
+              />
+            </div>
+          ))}
         <div className="flex items-start gap-2">
           <span className="w-24 shrink-0 text-xs">Claude Desktop</span>
           <pre className="flex-1 overflow-x-auto rounded bg-muted px-2 py-1 text-xs">{desktopConfig}</pre>

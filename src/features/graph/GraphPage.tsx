@@ -1,7 +1,18 @@
 import "@xyflow/react/dist/style.css";
-import { Background, Handle, MiniMap, Position, ReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react";
-import { ArrowRightLeft, RefreshCw, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Background,
+  Handle,
+  MiniMap,
+  Position,
+  ReactFlow,
+  useNodesState,
+  type Edge,
+  type Node,
+  type NodeProps,
+} from "@xyflow/react";
+import { ArrowRightLeft, CornerDownRight, RefreshCw, Trash2, X } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { addLink, CONTINUE_PROVIDER, hubSource, liveLinks, removeLink, type ChatLink } from "@core/graph/links";
 import { autoView, buildGraph, SOURCE_COLORS, SOURCE_LABELS, type GraphNode, type GraphView } from "@core/graph/build";
 import type { ConversationSummary, Message, ProviderInfo, Source } from "@core/types";
 import { Badge, Button, Card, Spinner } from "@/components/ui";
@@ -14,9 +25,13 @@ import { TimelineSlider } from "./TimelineSlider";
 import { TopicBuilder } from "./TopicBuilder";
 import { ZoomBar } from "./ZoomBar";
 import { TRANSFER_TARGETS, TransferDialog, type TransferTarget } from "../memory/TransferDialog";
+import { OpenInApp } from "./OpenInApp";
 import { useTopicSets } from "./useTopicSets";
 
 type FlowNode = Node<{ g: GraphNode }>;
+
+/** While a chat is dragged in transfer mode: the app it came from (other hubs light up as drop targets). */
+const DropHint = createContext<Source | null>(null);
 
 function SessionNode({ data, selected }: NodeProps<FlowNode>) {
   const g = data.g;
@@ -25,14 +40,23 @@ function SessionNode({ data, selected }: NodeProps<FlowNode>) {
       className={cn(
         "h-[76px] w-52 overflow-hidden rounded-md border bg-card px-3 py-2 text-left shadow-sm transition-shadow",
         selected && "ring-2 ring-primary",
+        g.copiedFrom && "border-dashed",
       )}
       style={{ borderColor: g.color, borderLeftWidth: 4 }}
-      title={g.label}
+      title={g.copiedFrom ? `${g.label} (carried over from ${SOURCE_LABELS[g.copiedFrom]})` : g.label}
     >
       <Handle type="target" position={Position.Left} className="!opacity-0" />
       <div className="line-clamp-2 text-xs font-medium">{g.label}</div>
       <div className="mt-1 truncate text-[10px] text-muted-foreground">
-        {g.meta?.updatedAt?.slice(0, 10)} · {g.meta?.messageCount} msgs
+        {g.copiedFrom ? (
+          <span className="inline-flex items-center gap-1">
+            <CornerDownRight className="h-2.5 w-2.5" /> from {SOURCE_LABELS[g.copiedFrom]}
+          </span>
+        ) : (
+          <>
+            {g.meta?.updatedAt?.slice(0, 10)} · {g.meta?.messageCount} msgs
+          </>
+        )}
       </div>
       <Handle type="source" position={Position.Right} className="!opacity-0" />
     </div>
@@ -40,10 +64,15 @@ function SessionNode({ data, selected }: NodeProps<FlowNode>) {
 }
 
 function HubNode({ data }: NodeProps<FlowNode>) {
+  const dragFrom = useContext(DropHint);
+  const target = dragFrom !== null && hubSource(data.g.id) !== null && data.g.source !== dragFrom;
   return (
     <div
-      className="max-w-[200px] truncate whitespace-nowrap rounded-full px-5 py-3 text-sm font-semibold text-white shadow-md"
-      title={data.g.label}
+      className={cn(
+        "max-w-[200px] truncate whitespace-nowrap rounded-full px-5 py-3 text-sm font-semibold text-white shadow-md transition-transform",
+        target && "scale-110 ring-4 ring-white/70",
+      )}
+      title={target ? `Drop to carry the chat over to ${data.g.label}` : data.g.label}
       style={{ background: data.g.color }}
     >
       <Handle type="source" position={Position.Top} className="!opacity-0" />
@@ -68,7 +97,7 @@ interface GraphPageProps {
   onGoImport: () => void;
   providers: ProviderInfo[];
   /** Continue a chat in Compare with this opening prompt. */
-  onHandoff?: (prompt: string) => void;
+  onHandoff?: (prompt: string, providerId?: string) => void;
 }
 
 export function GraphPage({ refreshKey, onGoImport, providers, onHandoff }: GraphPageProps) {
@@ -86,12 +115,31 @@ export function GraphPage({ refreshKey, onGoImport, providers, onHandoff }: Grap
   const [reloadKey, setReloadKey] = useState(0);
   const onSearchResults = useCallback((ids: number[] | null) => setMatchIds(ids), []);
   const [building, setBuilding] = useState(false);
+  const [transferMode, setTransferMode] = useState(false);
+  const [savedLinks, setSavedLinks] = useState<ChatLink[]>([]);
+  const [carry, setCarry] = useState<{ conversationId: number; target: Source } | null>(null);
+  const [dragFrom, setDragFrom] = useState<Source | null>(null);
+  const [openIn, setOpenIn] = useState<Source | null>(null);
+
+  useEffect(() => {
+    api.getSetting<ChatLink[]>("chatLinks").then(
+      (l) => setSavedLinks(Array.isArray(l) ? l : []),
+      () => setSavedLinks([]),
+    );
+  }, []);
+  const links = useMemo(() => liveLinks(savedLinks, convs ?? []), [savedLinks, convs]);
+  const saveLinks = (next: ChatLink[]) => {
+    setSavedLinks(next);
+    void api.setSetting("chatLinks", next);
+  };
 
   useEffect(() => {
     api.listConversations().then(setConvs, (e) => setError(errorMessage(e)));
   }, [refreshKey, reloadKey]);
 
   const view: GraphView = choice === "auto" ? autoView(convs?.length ?? 0, !!topics.set) : choice;
+  // Transfer mode works on the app (tool) view, where every app has a hub to drop on.
+  const transferring = transferMode && view === "tool";
   const showBuilder = view === "topic" && (building || (!topics.loading && !topics.set));
 
   const bounds = useMemo(() => timelineBounds(convs ?? []), [convs]);
@@ -103,24 +151,39 @@ export function GraphPage({ refreshKey, onGoImport, providers, onHandoff }: Grap
     }
     return cutoff === null ? list : startedBy(list, cutoff);
   }, [convs, hidden, matchIds, cutoff]);
-  const { nodes, edges } = useMemo(() => {
-    const g = buildGraph(view, visible, topics.set);
-    const nodes: FlowNode[] = g.nodes.map((n) => ({
-      id: n.id,
-      type: n.kind,
-      position: n.position,
-      data: { g: n },
-      draggable: true,
-    }));
-    const edges: Edge[] = g.edges.map((e) => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-      animated: e.kind === "same-project",
-      style: e.kind === "same-project" ? { strokeDasharray: "4 4" } : undefined,
-    }));
-    return { nodes, edges };
-  }, [view, visible, topics.set]);
+  const graph = useMemo(() => buildGraph(view, visible, topics.set, links), [view, visible, topics.set, links]);
+  const nodes = useMemo(
+    (): FlowNode[] =>
+      graph.nodes.map((n) => ({ id: n.id, type: n.kind, position: n.position, data: { g: n }, draggable: true })),
+    [graph],
+  );
+  // A carried-over link lights up only while one of its two chats is selected.
+  const focusId = carry?.conversationId ?? openId;
+  const edges = useMemo(
+    (): Edge[] =>
+      graph.edges.map((e) => {
+        const lit = e.kind === "link" && e.source === `c${focusId}`;
+        return {
+          id: e.id,
+          source: e.source,
+          target: e.target,
+          animated: e.kind === "same-project" || lit,
+          zIndex: lit ? 1 : 0,
+          style:
+            e.kind === "link"
+              ? lit
+                ? { strokeDasharray: "6 4", stroke: "var(--color-primary)", strokeWidth: 2 }
+                : { strokeDasharray: "6 4", stroke: "var(--color-border)", strokeWidth: 1, opacity: 0.35 }
+              : e.kind === "same-project"
+                ? { strokeDasharray: "4 4" }
+                : undefined,
+        };
+      }),
+    [graph, focusId],
+  );
+  // Nodes can be dragged around; a new layout (view, filter, links) resets them.
+  const [flowNodes, setFlowNodes, onNodesChange] = useNodesState<FlowNode>(nodes);
+  useEffect(() => setFlowNodes(nodes), [nodes, setFlowNodes]);
 
   if (error) return <p className="p-6 text-destructive">{error}</p>;
   if (!convs)
@@ -170,6 +233,23 @@ export function GraphPage({ refreshKey, onGoImport, providers, onHandoff }: Grap
               <option value="project">Project</option>
             </select>
           </label>
+          <Button
+            variant={transferring ? "default" : "outline"}
+            size="sm"
+            className="h-7 text-xs"
+            aria-pressed={transferring}
+            title="Drag a chat onto another app to carry it over"
+            onClick={() => {
+              if (transferring) setTransferMode(false);
+              else {
+                setTransferMode(true);
+                setChoice("tool");
+                setOpenTopic(null);
+              }
+            }}
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" /> Transfer
+          </Button>
 
           {view === "topic" && topics.list.length > 0 && !showBuilder && (
             <div className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-xs">
@@ -237,47 +317,81 @@ export function GraphPage({ refreshKey, onGoImport, providers, onHandoff }: Grap
             />
           </div>
         ) : (
-          <ReactFlow
-            key={view + (topics.selectedId ?? "")}
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={nodeTypes}
-            onNodeDragStart={(_, n) => setDraggingTopic(!!n.data.g.topic)}
-            onNodeDragStop={(e, n) => {
-              setDraggingTopic(false);
-              const topic = n.data.g.topic;
-              if (!topic) return;
-              // Dropped on one of the "send to app" targets?
-              const point = "changedTouches" in e ? e.changedTouches[0] : e;
-              if (!point) return;
-              const hit = document
-                .elementsFromPoint(point.clientX, point.clientY)
-                .find((el) => el instanceof HTMLElement && el.dataset.dropTarget);
-              const target = (hit as HTMLElement | undefined)?.dataset.dropTarget as TransferTarget | undefined;
-              if (target) setTransfer({ topic, target });
-            }}
-            onNodeClick={(_, n) => {
-              const g = n.data.g;
-              if (g.conversationId !== undefined) setOpenId(g.conversationId);
-              else if (g.topic) setOpenTopic(g.topic);
-            }}
-            fitView
-            minZoom={0.05}
-            maxZoom={2.5}
-            // Touchpad: two-finger swipe pans, pinch zooms (it arrives as ctrl+wheel;
-            // the window enables pinch and zoomGuard stops it zooming the whole UI).
-            // Mouse: Ctrl+wheel zooms, drag pans. ZoomBar adds buttons, a slider
-            // and Ctrl +/-/0 for anyone whose gestures don't arrive.
-            panOnScroll
-            zoomOnScroll={false}
-            zoomOnPinch
-            panOnDrag
-            zoomOnDoubleClick
-          >
-            <Background gap={24} />
-            <ZoomBar />
-            <MiniMap pannable zoomable nodeColor={(n) => (n.data as { g: GraphNode }).g.color} />
-          </ReactFlow>
+          <DropHint.Provider value={dragFrom}>
+            <ReactFlow
+              key={view + (topics.selectedId ?? "")}
+              nodes={flowNodes}
+              edges={edges}
+              onNodesChange={onNodesChange}
+              nodeTypes={nodeTypes}
+              onNodeDragStart={(_, n) => {
+                setDraggingTopic(!!n.data.g.topic);
+                const conv = convs.find((c) => c.id === n.data.g.conversationId);
+                if (transferring && conv) setDragFrom(conv.source);
+              }}
+              onNodeDragStop={(e, n) => {
+                setDraggingTopic(false);
+                setDragFrom(null);
+                const point = "changedTouches" in e ? e.changedTouches[0] : e;
+                if (!point) return;
+                const under = document.elementsFromPoint(point.clientX, point.clientY);
+                const g = n.data.g;
+
+                // Transfer mode: a chat dropped on another app's hub is carried over there.
+                if (transferring && g.conversationId !== undefined) {
+                  const hub = under.find(
+                    (el) =>
+                      el instanceof HTMLElement &&
+                      el.classList.contains("react-flow__node") &&
+                      hubSource(el.dataset.id),
+                  ) as HTMLElement | undefined;
+                  const target = hubSource(hub?.dataset.id);
+                  const conv = convs.find((c) => c.id === g.conversationId);
+                  setFlowNodes(nodes); // the chat goes back to its place; the copy appears under the target
+                  if (target && conv && target !== conv.source) {
+                    setOpenId(null);
+                    setCarry({ conversationId: conv.id, target });
+                  }
+                  return;
+                }
+
+                const topic = g.topic;
+                if (!topic) return;
+                // Dropped on one of the "send to app" targets?
+                const hit = under.find((el) => el instanceof HTMLElement && el.dataset.dropTarget);
+                const target = (hit as HTMLElement | undefined)?.dataset.dropTarget as TransferTarget | undefined;
+                if (target) setTransfer({ topic, target });
+              }}
+              onNodeClick={(_, n) => {
+                const g = n.data.g;
+                // a carried-over copy opens the chat with the "continue in <app>" steps
+                setOpenIn(g.copiedFrom ? hubSource(`hub-${n.id.slice(n.id.indexOf("-") + 1)}`) : null);
+                if (g.conversationId !== undefined) setOpenId(g.conversationId);
+                else if (g.topic) setOpenTopic(g.topic);
+              }}
+              fitView
+              minZoom={0.05}
+              maxZoom={2.5}
+              // Touchpad: two-finger swipe pans, pinch zooms (it arrives as ctrl+wheel;
+              // the window enables pinch and zoomGuard stops it zooming the whole UI).
+              // Mouse: Ctrl+wheel zooms, drag pans. ZoomBar adds buttons, a slider
+              // and Ctrl +/-/0 for anyone whose gestures don't arrive.
+              panOnScroll
+              zoomOnScroll={false}
+              zoomOnPinch
+              panOnDrag
+              zoomOnDoubleClick
+            >
+              <Background gap={24} />
+              <ZoomBar />
+              <MiniMap pannable zoomable nodeColor={(n) => (n.data as { g: GraphNode }).g.color} />
+            </ReactFlow>
+          </DropHint.Provider>
+        )}
+        {transferring && !carry && (
+          <div className="absolute left-1/2 top-16 z-10 -translate-x-1/2 rounded-md border border-primary/40 bg-card/95 px-3 py-2 text-xs shadow-sm">
+            Drag a chat onto another app to carry it over. It stays in its own app too.
+          </div>
         )}
         {view === "topic" && !showBuilder && topics.set && (
           <div
@@ -328,9 +442,23 @@ export function GraphPage({ refreshKey, onGoImport, providers, onHandoff }: Grap
           onClose={() => setTransfer(null)}
         />
       )}
-      {openId !== null && (
+      {carry && (
+        <CarryPanel
+          conv={convs.find((c) => c.id === carry.conversationId)}
+          target={carry.target}
+          providers={providers}
+          onClose={() => setCarry(null)}
+          onDone={(prompt) => saveLinks(addLink(savedLinks, { ...carry, at: new Date().toISOString(), prompt }, convs))}
+          onContinue={(prompt, providerId) => onHandoff?.(prompt, providerId)}
+        />
+      )}
+      {openId !== null && !carry && (
         <ConversationPanel
           conv={convs.find((c) => c.id === openId)}
+          carriedTo={links.filter((l) => l.conversationId === openId)}
+          openIn={openIn}
+          onOpenIn={setOpenIn}
+          onUnlink={(target) => saveLinks(removeLink(savedLinks, openId, target))}
           onClose={() => setOpenId(null)}
           onForgotten={() => {
             setOpenId(null);
@@ -389,18 +517,80 @@ function TopicPanel({
   );
 }
 
+/** Side panel after a chat is dropped on another app: summarize it, then continue or copy it there. */
+export function CarryPanel({
+  conv,
+  target,
+  providers,
+  onClose,
+  onDone,
+  onContinue,
+}: {
+  conv?: ConversationSummary;
+  target: Source;
+  providers: ProviderInfo[];
+  onClose: () => void;
+  onDone: (prompt: string) => void;
+  onContinue: (prompt: string, providerId?: string) => void;
+}) {
+  const [messages, setMessages] = useState<Message[] | null>(null);
+  useEffect(() => {
+    setMessages(null);
+    if (conv) api.getMessages(conv.id).then(setMessages, () => setMessages([]));
+  }, [conv]);
+  if (!conv) return null;
+  return (
+    <Card className="m-3 flex w-[420px] shrink-0 flex-col overflow-hidden" aria-label="Carry over">
+      <header className="border-b border-border p-4">
+        <h2 className="font-semibold leading-snug">{conv.title}</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {SOURCE_LABELS[conv.source]} → {SOURCE_LABELS[target]}. The chat stays in {SOURCE_LABELS[conv.source]} and
+          also shows under {SOURCE_LABELS[target]} in the graph.
+        </p>
+      </header>
+      {messages === null ? (
+        <div className="p-4">
+          <Spinner />
+        </div>
+      ) : messages.length === 0 ? (
+        <p className="p-4 text-sm text-muted-foreground">This chat has no messages to carry over.</p>
+      ) : (
+        <HandoffDialog
+          conv={conv}
+          messages={messages}
+          providers={providers}
+          target={{ label: SOURCE_LABELS[target], providerId: CONTINUE_PROVIDER[target] }}
+          onClose={onClose}
+          onDone={onDone}
+          onContinue={onContinue}
+        />
+      )}
+    </Card>
+  );
+}
+
 export function ConversationPanel({
   conv,
   onClose,
   onForgotten,
   providers = [],
   onHandoff,
+  carriedTo = [],
+  openIn = null,
+  onOpenIn,
+  onUnlink,
 }: {
   conv?: ConversationSummary;
   onClose: () => void;
   onForgotten: () => void;
   providers?: ProviderInfo[];
-  onHandoff?: (prompt: string) => void;
+  onHandoff?: (prompt: string, providerId?: string) => void;
+  /** Apps this chat was carried over to from the graph. */
+  carriedTo?: ChatLink[];
+  /** App whose "continue there" steps are shown. */
+  openIn?: Source | null;
+  onOpenIn?: (target: Source | null) => void;
+  onUnlink?: (target: Source) => void;
 }) {
   const [handoff, setHandoff] = useState(false);
   const [messages, setMessages] = useState<Message[] | null>(null);
@@ -432,6 +622,31 @@ export function ConversationPanel({
             {conv.model && <span>{conv.model}</span>}
           </div>
           {conv.project && <div className="mt-1 truncate text-xs text-muted-foreground">{conv.project}</div>}
+          {carriedTo.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+              Also under:
+              {carriedTo.map(({ target: t }) => (
+                <span key={t} className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5">
+                  <button
+                    className="hover:text-foreground hover:underline"
+                    title={`How to continue it in ${SOURCE_LABELS[t]}`}
+                    onClick={() => onOpenIn?.(openIn === t ? null : t)}
+                  >
+                    {SOURCE_LABELS[t]} ↗
+                  </button>
+                  {onUnlink && (
+                    <button
+                      aria-label={`Remove from ${SOURCE_LABELS[t]}`}
+                      title={`Remove from ${SOURCE_LABELS[t]} in the graph`}
+                      onClick={() => onUnlink(t)}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         {onHandoff && (
           <Button
@@ -458,6 +673,9 @@ export function ConversationPanel({
           <X className="h-4 w-4" />
         </Button>
       </header>
+      {openIn && carriedTo.some((l) => l.target === openIn) && (
+        <OpenInApp conv={conv} link={carriedTo.find((l) => l.target === openIn)!} onClose={() => onOpenIn?.(null)} />
+      )}
       {handoff && onHandoff && messages && (
         <HandoffDialog
           conv={conv}

@@ -50,6 +50,28 @@ can be reviewed and shared, instead of raw chats.
   permitted write API.
 * **Drag a topic onto an app** in the topic view: sends the approved facts
   from that topic's chats through the same path.
+* **Carry a chat over (Transfer mode)** in the app view: drop a chat on
+  another app's hub, write a handoff summary with a model the user picks,
+  then continue in Compare with that app's CLI (Claude Code, Codex) or copy
+  it (Claude, ChatGPT, Antigravity). There is no "move": other apps' history
+  can't be written or deleted, so the chat stays under its own app and a
+  linked copy appears under the target (`settings.chatLinks`, removable).
+* **Quick or Full handoff.** Quick sends one request (first message + latest
+  part, 12,000 characters). Full first shortens long code blocks and pasted
+  text (keeping both ends), splits the chat into 12,000-character parts at
+  message boundaries, asks for notes on each part and combines them, so nothing
+  in the middle is lost. The UI shows request counts, a time estimate and how
+  much each mode covers. On the author's 75 chats Full needs 3 requests at the
+  median and 24 at the 90th percentile.
+* **Continue in the target app.** The link keeps the opening message. For
+  Claude Code and Codex a Play button starts the CLI in the chat's project
+  folder (the host looks the folder up itself) and the message is copied to
+  paste; Claude and ChatGPT open their website.
+* **Play buttons** everywhere a command is shown (setup, `mcp add`, open app)
+  go through one host command: the UI names an action, the host builds the
+  command from a fixed list, the user sees it and approves, and it opens in a
+  visible terminal. Paths are rejected if they contain characters that could
+  change the command line.
 * **MCP server** (`carryover-mcp`, stdio, JSON-RPC 2.0, implemented directly):
   tools `get_memories`, `search_memories`, `list_recent_chats`. It opens the
   database read-only and exposes **approved facts and chat titles only, never

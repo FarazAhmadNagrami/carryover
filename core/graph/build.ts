@@ -1,5 +1,6 @@
 import type { TopicSet } from "../topics/topics";
 import type { ConversationSummary, Source } from "../types";
+import type { ChatLink } from "./links";
 
 /** Fixed per-source colors (spec: Claude orange, ChatGPT green, Claude Code blue). */
 export const SOURCE_COLORS: Record<Source, string> = {
@@ -44,13 +45,15 @@ export interface GraphNode {
   /** Present on session nodes. */
   conversationId?: number;
   meta?: { project?: string; updatedAt?: string; messageCount?: number };
+  /** On a carried-over copy: the app the original chat lives in. */
+  copiedFrom?: Source;
 }
 
 export interface GraphEdge {
   id: string;
   source: string;
   target: string;
-  kind: "same-project" | "hub";
+  kind: "same-project" | "hub" | "link";
 }
 
 export interface Graph {
@@ -150,6 +153,8 @@ interface Cluster {
   source?: Source;
   topic?: string;
   convs: ConversationSummary[];
+  /** Chats carried over to this cluster's app from another one. */
+  copies?: ConversationSummary[];
 }
 
 /**
@@ -163,7 +168,9 @@ function clusterGraph(clusters: Cluster[]): Graph {
   let left = 0; // left edge of the next cluster
 
   for (const cl of clusters) {
-    const list = [...cl.convs].sort(byUpdatedDesc);
+    const own = [...cl.convs].sort(byUpdatedDesc);
+    const copies = [...(cl.copies ?? [])].sort(byUpdatedDesc);
+    const list = [...own, ...copies];
     if (list.length === 0) continue;
 
     const rings = ringSizes(list.length);
@@ -172,7 +179,7 @@ function clusterGraph(clusters: Cluster[]): Graph {
     nodes.push({
       id: cl.id,
       kind: "hub",
-      label: `${cl.label} · ${list.length}`,
+      label: `${cl.label} · ${own.length}${copies.length ? ` + ${copies.length}` : ""}`,
       source: cl.source,
       topic: cl.topic,
       color: cl.color,
@@ -189,9 +196,19 @@ function clusterGraph(clusters: Cluster[]): Graph {
         const c = list[idx]!;
         const x = cx + r * Math.cos(angle);
         const y = r * Math.sin(angle);
-        // a chat can sit in one cluster only, so node ids stay unique
-        nodes.push(sessionNode(c, Math.round(x - NODE_W / 2), Math.round(y - NODE_H / 2)));
-        edges.push({ id: `${cl.id}-${c.id}`, source: cl.id, target: `c${c.id}`, kind: "hub" });
+        const px = Math.round(x - NODE_W / 2);
+        const py = Math.round(y - NODE_H / 2);
+        if (idx < own.length) {
+          // a chat sits in one cluster only, so node ids stay unique
+          nodes.push(sessionNode(c, px, py));
+          edges.push({ id: `${cl.id}-${c.id}`, source: cl.id, target: `c${c.id}`, kind: "hub" });
+        } else {
+          // carried-over copy: its own id, joined to the hub and to the original
+          const id = `l${c.id}-${cl.source}`;
+          nodes.push({ ...sessionNode(c, px, py), id, copiedFrom: c.source });
+          edges.push({ id: `${cl.id}-${id}`, source: cl.id, target: id, kind: "hub" });
+          edges.push({ id: `link-${id}`, source: `c${c.id}`, target: id, kind: "link" });
+        }
       }
     });
     left = cx + extent + GAP * 6;
@@ -199,8 +216,12 @@ function clusterGraph(clusters: Cluster[]): Graph {
   return { nodes, edges };
 }
 
-/** Tool view: one hub per app that has conversations. */
-export function buildToolGraph(convs: ConversationSummary[]): Graph {
+/**
+ * Tool view: one hub per app that has conversations. Chats carried over to
+ * another app also appear under that app, linked to the original.
+ */
+export function buildToolGraph(convs: ConversationSummary[], links: ChatLink[] = []): Graph {
+  const byId = new Map(convs.map((c) => [c.id, c]));
   return clusterGraph(
     SOURCES.map((source) => ({
       id: `hub-${source}`,
@@ -208,6 +229,10 @@ export function buildToolGraph(convs: ConversationSummary[]): Graph {
       color: SOURCE_COLORS[source],
       source,
       convs: convs.filter((c) => c.source === source),
+      copies: links.flatMap((l) => {
+        const c = byId.get(l.conversationId);
+        return l.target === source && c && c.source !== source ? [c] : [];
+      }),
     })),
   );
 }
@@ -286,10 +311,15 @@ export function buildProjectGraph(convs: ConversationSummary[]): Graph {
   );
 }
 
-export function buildGraph(view: GraphView, convs: ConversationSummary[], topics?: TopicSet | null): Graph {
+export function buildGraph(
+  view: GraphView,
+  convs: ConversationSummary[],
+  topics?: TopicSet | null,
+  links: ChatLink[] = [],
+): Graph {
   if (view === "session") return buildSessionGraph(convs);
   if (view === "time") return buildTimeGraph(convs);
   if (view === "project") return buildProjectGraph(convs);
   if (view === "topic" && topics) return buildTopicGraph(convs, topics);
-  return buildToolGraph(convs);
+  return buildToolGraph(convs, links);
 }

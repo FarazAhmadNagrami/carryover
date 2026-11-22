@@ -20,15 +20,18 @@ interface Props {
   providersLoading: boolean;
   onRefreshProviders: () => void;
   /** A prompt handed over from another screen (chat handoff); nonce makes repeats apply. */
-  incomingPrompt?: { text: string; nonce: number } | null;
+  incomingPrompt?: { text: string; nonce: number; providerId?: string } | null;
 }
 
 export function ComparePage({ providers, providersLoading, onRefreshProviders, incomingPrompt }: Props) {
   const [prompt, setPrompt] = useState(incomingPrompt?.text ?? "");
+  const [selected, setSelected] = useState<string[]>(incomingPrompt?.providerId ? [incomingPrompt.providerId] : []);
   useEffect(() => {
-    if (incomingPrompt) setPrompt(incomingPrompt.text);
+    if (!incomingPrompt) return;
+    setPrompt(incomingPrompt.text);
+    // carried over to a specific app: pick that model
+    if (incomingPrompt.providerId) setSelected([incomingPrompt.providerId]);
   }, [incomingPrompt]);
-  const [selected, setSelected] = useState<string[]>([]);
   const { state, run, cancel } = useCompare();
   const explanations = useExplanations();
   const [explainWith, setExplainWith] = useState<string>("same");

@@ -8,7 +8,16 @@ import type { LocalEndpoint } from "@core/providers/endpoint";
 import type { Conversation, ConversationSummary, DetectedProvider, Message, Source } from "@core/types";
 import type { TopicSet } from "@core/topics/topics";
 import type { Fact } from "@core/memory/memory";
-import type { Api, MemoryTarget, SavedPrompt, SessionSource, TopicSetMeta, UpsertStats } from "./api";
+import type {
+  ActionPlan,
+  Api,
+  MemoryTarget,
+  RunAction,
+  SavedPrompt,
+  SessionSource,
+  TopicSetMeta,
+  UpsertStats,
+} from "./api";
 
 const TOPICS = [
   "Repository overview",
@@ -204,6 +213,8 @@ export const demoApi: Api = {
     endpoints = next;
   },
   runSetupStep: async (appId, step) => `${appId}:${step} (demo: nothing runs)`,
+  actionPlan: async (a) => demoPlan(a),
+  runAction: async (a) => demoPlan(a),
   setAutoSync: async (enabled) => {
     settings.autoSync = JSON.stringify({ enabled });
   },
@@ -341,3 +352,16 @@ export const demoApi: Api = {
   saveVerdict: async () => 1,
   saveExplanation: async () => 1,
 };
+
+/** Demo mirror of the host's allow-list (src-tauri/src/setup.rs). Nothing runs in the browser preview. */
+function demoPlan(a: RunAction): ActionPlan {
+  const server = String.raw`C:\Program Files\Carryover\carryover-mcp.exe`;
+  if (a.kind === "mcpAdd")
+    return { command: `${a.client === "codex" ? "codex" : "claude"} mcp add carryover -- "${server}"` };
+  if (a.kind === "setup") return { command: `${a.appId} ${a.step}` };
+  if (a.app === "claude") return { url: "https://claude.ai/new" };
+  if (a.app === "chatgpt") return { url: "https://chatgpt.com/" };
+  if (a.app === "claude-code" || a.app === "codex")
+    return { command: a.app === "codex" ? "codex" : "claude", dir: String.raw`C:\dev\demo-project` };
+  throw new Error(`Carryover can't open '${a.app}'`);
+}

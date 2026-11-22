@@ -88,6 +88,8 @@ pub fn run() {
             commands::write_memory_file,
             commands::remove_memory_section,
             commands::mcp_info,
+            commands::action_plan,
+            commands::run_action,
             commands::create_backup,
             commands::restore_backup,
             commands::list_prompts,

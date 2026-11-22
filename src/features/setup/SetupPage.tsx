@@ -1,10 +1,11 @@
-import { Check, Copy, Download, Info, LogIn, Play, Plus, RefreshCw, Terminal, Trash2 } from "lucide-react";
+import { Check, Copy, Download, Info, LogIn, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { groupApps, importableApps, type AppStatus, type SetupStep } from "@core/apps/catalog";
 import { SOURCE_COLORS } from "@core/graph/build";
 import { endpointId, validateEndpoint, type LocalEndpoint } from "@core/providers/endpoint";
 import type { ProviderInfo } from "@core/types";
 import { Badge, Button, Card, Spinner } from "@/components/ui";
+import { ConfirmRun } from "@/components/RunCommand";
 import { api, type SessionSource } from "@/lib/api";
 import { cn, errorMessage } from "@/lib/utils";
 import { ExportDropCard } from "../import/ExportDropCard";
@@ -226,52 +227,16 @@ function Command({
         </p>
       )}
       {confirming && (
-        <ConfirmRun appName={app.name} cmd={plainCommand(cmd)} onCancel={() => setConfirming(false)} onRun={run} />
+        <ConfirmRun
+          command={plainCommand(cmd)}
+          notes={[
+            `It's the ${step === "install" ? "install" : "sign-in"} step for ${app.name}.`,
+            "Installs use npm and download the official package. Sign-in may open your browser.",
+          ]}
+          onCancel={() => setConfirming(false)}
+          onRun={() => void run()}
+        />
       )}
-    </div>
-  );
-}
-
-/** Asks before anything runs, and shows exactly what will run. */
-function ConfirmRun({
-  appName,
-  cmd,
-  onCancel,
-  onRun,
-}: {
-  appName: string;
-  cmd: string;
-  onCancel: () => void;
-  onRun: () => void;
-}) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onCancel}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="confirm-run-title"
-        className="w-full max-w-md space-y-4 rounded-lg border border-border bg-card p-5 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.key === "Escape" && onCancel()}
-      >
-        <h2 id="confirm-run-title" className="flex items-center gap-2 font-semibold">
-          <Terminal className="h-4 w-4" /> Run this command?
-        </h2>
-        <code className="block rounded-md bg-muted px-3 py-2 text-sm">{cmd}</code>
-        <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-          <li>It opens in a new terminal window on this computer, so you can see everything it does.</li>
-          <li>It comes from Carryover's built-in list for {appName}; nothing else can run this way.</li>
-          <li>Installs use npm and download the official package. Sign-in may open your browser.</li>
-        </ul>
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={onCancel} autoFocus>
-            Cancel
-          </Button>
-          <Button onClick={onRun}>
-            <Play className="h-3.5 w-3.5" /> Run
-          </Button>
-        </div>
-      </div>
     </div>
   );
 }

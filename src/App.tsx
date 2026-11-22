@@ -28,7 +28,7 @@ export default function App() {
   const { providers, loading, error, refresh } = useProviders();
   const autoSync = useAutoSyncSetting();
   const [toast, setToast] = useState<string | null>(null);
-  const [handoffPrompt, setHandoffPrompt] = useState<{ text: string; nonce: number } | null>(null);
+  const [handoffPrompt, setHandoffPrompt] = useState<{ text: string; nonce: number; providerId?: string } | null>(null);
   useAutoSync(autoSync.enabled, (message) => {
     setDataVersion((v) => v + 1);
     setToast(message);
@@ -72,7 +72,10 @@ export default function App() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-6 border-b border-border px-6 py-3">
-        <h1 className="text-lg font-semibold tracking-tight">Carryover</h1>
+        <h1 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+          <img src="/logo.png" alt="" className="h-6 w-6" />
+          Carryover
+        </h1>
         <nav className="flex gap-1" aria-label="Main">
           {TABS.map(({ id, label, icon: Icon }) => (
             <button
@@ -107,8 +110,8 @@ export default function App() {
             refreshKey={dataVersion}
             onGoImport={() => setTab("apps")}
             providers={providers}
-            onHandoff={(text) => {
-              setHandoffPrompt({ text, nonce: Date.now() });
+            onHandoff={(text, providerId) => {
+              setHandoffPrompt({ text, nonce: Date.now(), providerId });
               setTab("compare");
             }}
           />

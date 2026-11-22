@@ -35,7 +35,16 @@
     --color-primary: oklch(0.93 0.005 260);
     --color-primary-foreground: oklch(0.2 0.01 260);
     --color-accent: oklch(0.27 0.01 260);
+    /* Native controls (dropdown lists, scrollbars) follow the dark theme. */
+    color-scheme: dark;
   }
+}
+
+/* Dropdown lists are drawn by the OS: give options our colors so they stay readable. */
+option,
+optgroup {
+  background-color: var(--color-card);
+  color: var(--color-foreground);
 }
 
 html,
