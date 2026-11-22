@@ -1,5 +1,6 @@
 import { importFiles, type ImportResult, type InputFile } from "@core/importers/importFiles";
 import { parseClaudeCodeSession } from "@core/importers/claudeCode";
+import { parseAntigravitySummary } from "@core/importers/antigravity";
 import { parseCodexSession } from "@core/importers/codex";
 import type { Conversation } from "@core/types";
 import type { Api, SessionSource, UpsertStats } from "@/lib/api";
@@ -29,6 +30,7 @@ async function saveInBatches(api: ImportApi, convs: Conversation[]): Promise<Ups
 const PARSERS: Record<SessionSource, (jsonl: string, fallbackId: string) => Conversation | null> = {
   "claude-code": parseClaudeCodeSession,
   codex: parseCodexSession,
+  antigravity: (line) => parseAntigravitySummary(line),
 };
 
 export interface SessionImportResult {

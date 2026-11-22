@@ -180,7 +180,7 @@ pub fn list_sessions(
     source: SessionSource,
     force: bool,
 ) -> AppResult<Vec<SessionFile>> {
-    let files = sessions::list_session_files(source, &source.root(&state.home))?;
+    let files = sessions::list_all(source, &state.home)?;
     if force {
         return Ok(files);
     }
@@ -197,7 +197,7 @@ pub fn read_session(
     source: SessionSource,
     path: String,
 ) -> AppResult<String> {
-    sessions::read_session(source, &source.root(&state.home), &path)
+    sessions::read_any(source, &state.home, &path)
 }
 
 /// Only whitelisted keys (see `db::SETTING_KEYS`). Values are JSON strings.
@@ -231,6 +231,13 @@ pub fn save_endpoints(state: State<'_, AppState>, endpoints: Vec<Endpoint>) -> A
     state
         .db()
         .set_setting("endpoints", &serde_json::to_string(&endpoints)?)
+}
+
+/// Open a terminal running an allow-listed install / sign-in command.
+/// The UI asks the user for confirmation first.
+#[tauri::command]
+pub fn run_setup_step(app_id: String, step: String) -> AppResult<String> {
+    crate::setup::run_step(&app_id, &step).map(String::from)
 }
 
 #[tauri::command]

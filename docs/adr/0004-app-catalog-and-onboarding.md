@@ -47,3 +47,31 @@ They appear as "found, not supported yet" until they offer a CLI or an export.
   On the dev machine it upgraded a real 26-conversation database without loss.
 * The Gemini CLI flags could not be checked end to end on the dev machine
   because it isn't installed there. Errors show up per run in the UI.
+
+## Update (2026-11-22): app stores, Antigravity, Run buttons, layout
+
+* **Codex app threads.** The Codex desktop app and IDE extension keep chats in
+  SQLite (`state_N.sqlite` holds the threads, `thread_history_N.sqlite` holds the
+  items), not in rollout files. On the dev machine that was 402 threads, of
+  which only 44 were the user's own; the other 358 were sub-agent and automatic
+  "guardian" review threads, which are skipped. The host opens the databases
+  read-only, converts each thread to rollout JSONL (user and agent messages
+  only), and the existing TypeScript parser handles it. All 44 real threads
+  imported with titles, dates and folders, and nothing leaked.
+* **Antigravity** is now an importable source, **summary only**. Its full
+  transcripts use an undocumented binary format, so reading them would mean
+  reverse-engineering. Its `conversation_summaries.db` gives title, preview,
+  workspace and date, and the imported chat says plainly that it's a summary.
+  Antigravity still can't answer prompts: it has no CLI. Gemini CLI is the
+  supported way to use Gemini in Compare.
+* **Fixed:** Gemini CLI was detected from `~/.gemini`, which Antigravity also
+  creates. Now it's detected only by the `gemini` command on PATH.
+* **Migration v3** drops the CHECK on `conversations.source`, so new apps don't
+  need a table rebuild. Rust validates sources against one list.
+* **Run buttons** for install and sign-in commands. The UI sends only
+  `(app, step)`, and `setup.rs` maps that to a fixed command (7 entries, no shell
+  metacharacters). The command opens in a visible terminal window, after a
+  confirmation dialog that shows exactly what will run.
+* **Graph layout:** ring radii and capacities are derived from the card size,
+  keeping every pair of card centres at least the overlap diagonal apart. A
+  test checks the real bounding boxes for 1 to 300 cards.

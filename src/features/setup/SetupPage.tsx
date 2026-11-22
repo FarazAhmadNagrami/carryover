@@ -1,6 +1,6 @@
-import { Check, Copy, Download, LogIn, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Check, Copy, Download, Info, LogIn, Play, Plus, RefreshCw, Terminal, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { groupApps, importableApps, type AppStatus } from "@core/apps/catalog";
+import { groupApps, importableApps, type AppStatus, type SetupStep } from "@core/apps/catalog";
 import { SOURCE_COLORS } from "@core/graph/build";
 import { endpointId, validateEndpoint, type LocalEndpoint } from "@core/providers/endpoint";
 import type { ProviderInfo } from "@core/types";
@@ -118,28 +118,69 @@ function AppRow({ app }: { app: AppStatus }) {
           {app.imported > 0 && <Badge variant="local">{app.imported} imported</Badge>}
         </div>
         {app.state === "sign-in" && app.setup.signIn && (
-          <Command icon={LogIn} label="Sign in, then press Check again" cmd={app.setup.signIn} />
+          <Command
+            app={app}
+            step="signIn"
+            icon={LogIn}
+            label="Sign in, then press Check again"
+            cmd={app.setup.signIn}
+          />
         )}
         {app.state === "not-installed" && (
           <>
-            {app.setup.install && <Command icon={Download} label="Install" cmd={app.setup.install} />}
-            {app.setup.signIn && <Command icon={LogIn} label="Then" cmd={app.setup.signIn} />}
+            {app.setup.install && (
+              <Command app={app} step="install" icon={Download} label="Install" cmd={app.setup.install} />
+            )}
+            {app.setup.signIn && <Command app={app} step="signIn" icon={LogIn} label="Then" cmd={app.setup.signIn} />}
             {app.setup.installUrl && (
               <p className="text-xs text-muted-foreground">Or download: {app.setup.installUrl}</p>
             )}
           </>
         )}
         {app.state === "unsupported" && <p className="text-xs text-muted-foreground">{app.unsupportedReason}</p>}
+        {app.limitation && (
+          <p className="flex gap-1 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-3 w-3 shrink-0" /> {app.limitation}
+          </p>
+        )}
       </Card>
     </li>
   );
 }
 
-function Command({ icon: Icon, label, cmd }: { icon: typeof Copy; label: string; cmd: string }) {
+/** The text to copy or run: drops trailing hints like "(then choose ...)". */
+const plainCommand = (cmd: string) => cmd.replace(/\s+\(.*\)$/, "");
+
+function Command({
+  app,
+  step,
+  icon: Icon,
+  label,
+  cmd,
+}: {
+  app: AppStatus;
+  step: SetupStep;
+  icon: typeof Copy;
+  label: string;
+  cmd: string;
+}) {
   const [copied, setCopied] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const runnable = app.setup.runnable?.includes(step) ?? false;
+
+  const run = async () => {
+    setConfirming(false);
+    try {
+      await api.runSetupStep(app.id, step);
+      setStatus("Opened in a new terminal window. When it finishes, press Check again.");
+    } catch (err) {
+      setStatus(errorMessage(err));
+    }
+  };
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(cmd.replace(/\s+\(.*\)$/, ""));
+      await navigator.clipboard.writeText(plainCommand(cmd));
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -156,6 +197,69 @@ function Command({ icon: Icon, label, cmd }: { icon: typeof Copy; label: string;
         <Button variant="ghost" size="icon" className="h-6 w-6" onClick={copy} aria-label={`Copy: ${cmd}`}>
           {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
         </Button>
+        {runnable && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6 text-emerald-600"
+            onClick={() => setConfirming(true)}
+            aria-label={`Run: ${plainCommand(cmd)}`}
+          >
+            <Play className="h-3.5 w-3.5" />
+          </Button>
+        )}
+      </div>
+      {status && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {status}
+        </p>
+      )}
+      {confirming && (
+        <ConfirmRun appName={app.name} cmd={plainCommand(cmd)} onCancel={() => setConfirming(false)} onRun={run} />
+      )}
+    </div>
+  );
+}
+
+/** Asks before anything runs, and shows exactly what will run. */
+function ConfirmRun({
+  appName,
+  cmd,
+  onCancel,
+  onRun,
+}: {
+  appName: string;
+  cmd: string;
+  onCancel: () => void;
+  onRun: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onCancel}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-run-title"
+        className="w-full max-w-md space-y-4 rounded-lg border border-border bg-card p-5 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.key === "Escape" && onCancel()}
+      >
+        <h2 id="confirm-run-title" className="flex items-center gap-2 font-semibold">
+          <Terminal className="h-4 w-4" /> Run this command?
+        </h2>
+        <code className="block rounded-md bg-muted px-3 py-2 text-sm">{cmd}</code>
+        <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+          <li>It opens in a new terminal window on this computer, so you can see everything it does.</li>
+          <li>It comes from Carryover's built-in list for {appName}; nothing else can run this way.</li>
+          <li>Installs use npm and download the official package. Sign-in may open your browser.</li>
+        </ul>
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={onCancel} autoFocus>
+            Cancel
+          </Button>
+          <Button onClick={onRun}>
+            <Play className="h-3.5 w-3.5" /> Run
+          </Button>
+        </div>
       </div>
     </div>
   );

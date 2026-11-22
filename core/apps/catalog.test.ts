@@ -12,7 +12,8 @@ const providers = buildProviderList([
 const detected = [
   { id: "claude-code" as const, installed: true, sessions: 26 },
   { id: "codex" as const, installed: true, sessions: 1 },
-  { id: "antigravity" as const, installed: true },
+  { id: "antigravity" as const, installed: true, sessions: 5 },
+  { id: "gemini-cli" as const, installed: false },
   { id: "kimi-code" as const, installed: true },
   { id: "claude-app" as const, installed: true },
 ];
@@ -29,9 +30,22 @@ describe("buildAppStatus", () => {
   });
 
   it("lists installed apps Carryover can't use as unsupported, with a reason", () => {
-    expect(byId("antigravity").state).toBe("unsupported");
-    expect(byId("antigravity").unsupportedReason).toMatch(/no command-line mode/);
+    expect(byId("kimi-code").state).toBe("unsupported");
+    expect(byId("kimi-code").unsupportedReason).toMatch(/no command-line mode/);
     expect(byId("cursor").state).toBe("not-installed");
+  });
+
+  it("offers Antigravity history as summary-only, without claiming it answers prompts", () => {
+    expect(byId("antigravity")).toMatchObject({ state: "ready", sessions: 5 });
+    expect(byId("antigravity").providerId).toBeUndefined();
+    expect(byId("antigravity").limitation).toMatch(/Titles and previews only/);
+  });
+
+  it("does not treat Antigravity's ~/.gemini folder as Gemini CLI", () => {
+    // host reports gemini-cli not installed (it only checks PATH now)
+    expect(byId("gemini-cli").state).toBe("not-installed");
+    const stale = buildAppStatus([{ id: "gemini-cli", installed: true }], providers, {});
+    expect(stale.find((a) => a.id === "gemini-cli")?.state).toBe("not-installed");
   });
 
   it("treats export-based apps as always ready", () => {
@@ -47,16 +61,22 @@ describe("buildAppStatus", () => {
 describe("groupApps", () => {
   it("splits apps into setup-screen sections and hides absent unsupported apps", () => {
     const g = groupApps(apps);
-    expect(g.ready.map((a) => a.id)).toEqual(["codex", "claude-app", "chatgpt-app"]);
+    expect(g.ready.map((a) => a.id)).toEqual(["codex", "claude-app", "chatgpt-app", "antigravity"]);
     expect(g.signIn.map((a) => a.id)).toEqual(["claude-code"]);
     expect(g.notInstalled.map((a) => a.id)).toEqual(["gemini-cli", "ollama"]);
-    expect(g.unsupported.map((a) => a.id)).toEqual(["antigravity", "kimi-code"]);
+    expect(g.unsupported.map((a) => a.id)).toEqual(["kimi-code"]);
   });
 });
 
 describe("importableApps", () => {
   it("offers local sources that have session files, plus export sources", () => {
-    expect(importableApps(apps).map((a) => a.id)).toEqual(["claude-code", "codex", "claude-app", "chatgpt-app"]);
+    expect(importableApps(apps).map((a) => a.id)).toEqual([
+      "claude-code",
+      "codex",
+      "claude-app",
+      "chatgpt-app",
+      "antigravity",
+    ]);
   });
 
   it("hides local sources with no session files", () => {

@@ -4,7 +4,7 @@
  */
 
 /** Where a conversation originally came from. Drives graph colors. */
-export type Source = "claude" | "chatgpt" | "claude-code" | "codex";
+export type Source = "claude" | "chatgpt" | "claude-code" | "codex" | "antigravity";
 
 export type Role = "user" | "assistant";
 

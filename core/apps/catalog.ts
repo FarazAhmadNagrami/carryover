@@ -19,8 +19,10 @@ export type AppId =
   | "cursor";
 
 export type HistorySupport =
-  | { kind: "local"; source: Source; location: string }
-  | { kind: "export"; source: Source; steps: string };
+  { kind: "local"; source: Source; location: string } | { kind: "export"; source: Source; steps: string };
+
+/** Setup steps the host can run in a terminal (the host keeps its own allow-list). */
+export type SetupStep = "install" | "signIn";
 
 export interface AppDef {
   id: AppId;
@@ -29,9 +31,11 @@ export interface AppDef {
   /** Provider id this app powers, if it can answer prompts. */
   providerId?: string;
   history?: HistorySupport;
-  setup: { install?: string; installUrl?: string; signIn?: string };
-  /** Shown for installed apps Carryover can't use yet. */
+  setup: { install?: string; installUrl?: string; signIn?: string; runnable?: SetupStep[] };
+  /** Shown for installed apps Carryover can't use at all yet. */
   unsupportedReason?: string;
+  /** Shown for apps Carryover can only partly use. */
+  limitation?: string;
 }
 
 export const APPS: readonly AppDef[] = [
@@ -45,6 +49,7 @@ export const APPS: readonly AppDef[] = [
       install: "npm install -g @anthropic-ai/claude-code",
       installUrl: "https://docs.anthropic.com/en/docs/claude-code",
       signIn: "claude auth login",
+      runnable: ["install", "signIn"],
     },
   },
   {
@@ -53,7 +58,12 @@ export const APPS: readonly AppDef[] = [
     vendor: "OpenAI",
     providerId: "codex-cli",
     history: { kind: "local", source: "codex", location: "~/.codex/sessions" },
-    setup: { install: "npm install -g @openai/codex", installUrl: "https://github.com/openai/codex", signIn: "codex login" },
+    setup: {
+      install: "npm install -g @openai/codex",
+      installUrl: "https://github.com/openai/codex",
+      signIn: "codex login",
+      runnable: ["install", "signIn"],
+    },
   },
   {
     id: "gemini-cli",
@@ -64,13 +74,18 @@ export const APPS: readonly AppDef[] = [
       install: "npm install -g @google/gemini-cli",
       installUrl: "https://github.com/google-gemini/gemini-cli",
       signIn: "gemini   (then choose 'Login with Google')",
+      runnable: ["install", "signIn"],
     },
   },
   {
     id: "claude-app",
     name: "Claude (desktop & web)",
     vendor: "Anthropic",
-    history: { kind: "export", source: "claude", steps: "claude.ai → Settings → Privacy → Export data, then drop the .zip" },
+    history: {
+      kind: "export",
+      source: "claude",
+      steps: "claude.ai → Settings → Privacy → Export data, then drop the .zip",
+    },
     setup: { installUrl: "https://claude.ai/download" },
   },
   {
@@ -89,14 +104,16 @@ export const APPS: readonly AppDef[] = [
     name: "Ollama",
     vendor: "Local models",
     providerId: "ollama",
-    setup: { installUrl: "https://ollama.com/download", signIn: "ollama pull llama3.2" },
+    setup: { installUrl: "https://ollama.com/download", signIn: "ollama pull llama3.2", runnable: ["signIn"] },
   },
   {
     id: "antigravity",
     name: "Antigravity",
     vendor: "Google",
+    history: { kind: "local", source: "antigravity", location: "~/.gemini/antigravity" },
     setup: {},
-    unsupportedReason: "An IDE with no command-line mode or chat export, so Carryover can't send prompts or read history yet.",
+    limitation:
+      "Titles and previews only: Antigravity keeps full chats in a private format, and it has no command-line mode, so it can't answer prompts here. For Gemini in Compare, install Gemini CLI.",
   },
   {
     id: "kimi-code",
@@ -162,6 +179,8 @@ export function buildAppStatus(
     if (app.unsupportedReason) state = installed ? "unsupported" : "not-installed";
     else if (app.history?.kind === "export") state = "ready";
     else if (!installed) state = "not-installed";
+    // A leftover data folder doesn't make a missing CLI usable.
+    else if (providerState === "missing" && (d?.sessions ?? 0) === 0) state = "not-installed";
     else if (providerState === "signed-out" || providerState === "error") state = "sign-in";
     else state = "ready";
 

@@ -4,19 +4,12 @@
  * and the IPC surface easy to audit.
  */
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { DetectedApp } from "@core/apps/catalog";
+import type { DetectedApp, SetupStep } from "@core/apps/catalog";
 import type { LocalEndpoint } from "@core/providers/endpoint";
-import type {
-  Conversation,
-  ConversationSummary,
-  DetectedProvider,
-  JudgeVerdict,
-  Message,
-  Source,
-} from "@core/types";
+import type { Conversation, ConversationSummary, DetectedProvider, JudgeVerdict, Message, Source } from "@core/types";
 
 /** Local agent tools whose session folders Carryover can read. */
-export type SessionSource = Extract<Source, "claude-code" | "codex">;
+export type SessionSource = Extract<Source, "claude-code" | "codex" | "antigravity">;
 export type SettingKey = "consent" | "endpoints";
 
 export interface SessionFile {
@@ -74,6 +67,8 @@ export const api = {
     invoke<void>("set_setting", { key, value: JSON.stringify(value) }),
   listEndpoints: () => invoke<LocalEndpoint[]>("list_endpoints"),
   saveEndpoints: (endpoints: LocalEndpoint[]) => invoke<void>("save_endpoints", { endpoints }),
+  /** Opens a terminal running an allow-listed setup command; returns the command. */
+  runSetupStep: (appId: string, step: SetupStep) => invoke<string>("run_setup_step", { appId, step }),
 
   saveConversations: (conversations: Conversation[]) => invoke<UpsertStats>("save_conversations", { conversations }),
   listConversations: () => invoke<ConversationSummary[]>("list_conversations"),

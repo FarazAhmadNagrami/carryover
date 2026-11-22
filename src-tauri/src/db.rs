@@ -104,9 +104,30 @@ const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL
     );
     "#,
+    // v3: drop the CHECK on `source` so new apps don't need a table rebuild;
+    // sources are validated against `SOURCES` in `upsert_conversations`.
+    r#"
+    CREATE TABLE conversations_new (
+        id            INTEGER PRIMARY KEY,
+        source        TEXT NOT NULL,
+        external_id   TEXT NOT NULL,
+        title         TEXT NOT NULL,
+        project       TEXT,
+        model         TEXT,
+        created_at    TEXT NOT NULL,
+        updated_at    TEXT NOT NULL,
+        message_count INTEGER NOT NULL DEFAULT 0,
+        imported_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        UNIQUE (source, external_id)
+    );
+    INSERT INTO conversations_new SELECT * FROM conversations;
+    DROP TABLE conversations;
+    ALTER TABLE conversations_new RENAME TO conversations;
+    CREATE INDEX conversations_updated ON conversations (updated_at DESC);
+    "#,
 ];
 
-pub const SOURCES: [&str; 4] = ["claude", "chatgpt", "claude-code", "codex"];
+pub const SOURCES: [&str; 5] = ["claude", "chatgpt", "claude-code", "codex", "antigravity"];
 
 /// Settings the UI may read and write. Anything else is rejected.
 pub const SETTING_KEYS: [&str; 2] = ["consent", "endpoints"];

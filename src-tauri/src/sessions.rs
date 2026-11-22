@@ -15,12 +15,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::error::{AppError, AppResult};
+use crate::stores;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SessionSource {
     ClaudeCode,
     Codex,
+    Antigravity,
 }
 
 impl SessionSource {
@@ -31,10 +33,8 @@ impl SessionSource {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.join(".claude"))
                 .join("projects"),
-            Self::Codex => std::env::var_os("CODEX_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".codex"))
-                .join("sessions"),
+            Self::Codex => codex_home(home).join("sessions"),
+            Self::Antigravity => home.join(".gemini").join("antigravity"),
         }
     }
 
@@ -44,6 +44,7 @@ impl SessionSource {
         match self {
             Self::ClaudeCode => 2..=2,
             Self::Codex => 1..=4,
+            Self::Antigravity => 0..=0, // no plain files; read from its database
         }
     }
 
@@ -51,7 +52,53 @@ impl SessionSource {
         match self {
             Self::ClaudeCode => slim_claude_code(jsonl),
             Self::Codex => slim_codex(jsonl),
+            Self::Antigravity => jsonl.to_string(),
         }
+    }
+}
+
+/// `$CODEX_HOME`, else `~/.codex`.
+pub fn codex_home(home: &Path) -> PathBuf {
+    std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".codex"))
+}
+
+/// Everything importable for a source: plain session files plus, for apps
+/// that use SQLite, one virtual entry per conversation (see `stores`).
+pub fn list_all(source: SessionSource, home: &Path) -> AppResult<Vec<SessionFile>> {
+    let mut files = list_session_files(source, &source.root(home))?;
+    match source {
+        SessionSource::ClaudeCode => {}
+        SessionSource::Codex => {
+            let threads = stores::list_codex_threads(&codex_home(home))?;
+            // A thread may also exist as an old rollout file; prefer the database copy.
+            files.retain(|f| {
+                !threads.iter().any(|t| {
+                    t.path
+                        .strip_prefix(stores::CODEX_PREFIX)
+                        .is_some_and(|id| f.path.contains(id))
+                })
+            });
+            files.extend(threads);
+        }
+        SessionSource::Antigravity => files = stores::list_antigravity(&source.root(home))?,
+    }
+    files.sort_by_key(|f| std::cmp::Reverse(f.mtime_ms));
+    Ok(files)
+}
+
+/// Read one entry from `list_all`, slimmed for IPC.
+pub fn read_any(source: SessionSource, home: &Path, path: &str) -> AppResult<String> {
+    match (source, path) {
+        (SessionSource::Codex, p) if p.starts_with(stores::CODEX_PREFIX) => {
+            stores::read_codex_thread(&codex_home(home), &p[stores::CODEX_PREFIX.len()..])
+        }
+        (SessionSource::Antigravity, p) => match p.strip_prefix(stores::ANTIGRAVITY_PREFIX) {
+            Some(id) => stores::read_antigravity(&source.root(home), id),
+            None => Err(AppError::Invalid("not an Antigravity conversation".into())),
+        },
+        _ => read_session(source, &source.root(home), path),
     }
 }
 
@@ -101,13 +148,6 @@ fn walk(dir: &Path, depth: usize, depths: &RangeInclusive<usize>, out: &mut Vec<
             size: meta.len(),
         });
     }
-}
-
-/// Count session files without building the list (for app detection).
-pub fn count_sessions(source: SessionSource, root: &Path) -> usize {
-    let mut out = Vec::new();
-    walk(root, 1, &source.depths(), &mut out);
-    out.len()
 }
 
 /// Read one session file (slimmed), refusing anything outside the root.
@@ -256,7 +296,12 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert!(files[0].path.ends_with("sess-1.jsonl"));
         assert_eq!(files[0].size, SESSION.len() as u64);
-        assert_eq!(count_sessions(SessionSource::ClaudeCode, &root), 1);
+        assert_eq!(
+            list_session_files(SessionSource::ClaudeCode, &root)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -267,7 +312,12 @@ mod tests {
         fs::write(root.join("2026/11/17/rollout-a.jsonl"), "{}").unwrap();
         fs::write(root.join("2026/11/17/notes.md"), "x").unwrap();
         fs::write(root.join("rollout-top.jsonl"), "{}").unwrap();
-        assert_eq!(count_sessions(SessionSource::Codex, &root), 2);
+        assert_eq!(
+            list_session_files(SessionSource::Codex, &root)
+                .unwrap()
+                .len(),
+            2
+        );
     }
 
     #[test]

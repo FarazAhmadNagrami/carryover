@@ -18,6 +18,7 @@ vi.mock("../import/importService", () => ({
 
 const saveEndpoints = vi.fn(async () => {});
 const setSetting = vi.fn(async () => {});
+const runSetupStep = vi.fn(async () => "claude auth login");
 vi.mock("@/lib/api", () => ({
   api: {
     // Mirrors the dev machine: Claude Code (signed out) with 26 sessions, Codex with 1,
@@ -33,6 +34,7 @@ vi.mock("@/lib/api", () => ({
     listEndpoints: async () => [],
     saveEndpoints: (...a: unknown[]) => saveEndpoints(...(a as [])),
     setSetting: (...a: unknown[]) => setSetting(...(a as [])),
+    runSetupStep: (...a: unknown[]) => runSetupStep(...(a as [])),
   },
 }));
 
@@ -83,8 +85,12 @@ describe("SetupPage", () => {
     const unsupported = await screen.findByRole("region", {
       name: /not supported yet/,
     });
-    expect(within(unsupported).getByText("Antigravity")).toBeInTheDocument();
     expect(within(unsupported).getByText("Kimi Code")).toBeInTheDocument();
+    expect(within(unsupported).queryByText("Antigravity")).not.toBeInTheDocument();
+    // Antigravity is usable for history (summary only) and says so
+    const ready = screen.getByRole("region", { name: "Ready to use" });
+    expect(within(ready).getByText("Antigravity")).toBeInTheDocument();
+    expect(within(ready).getByText(/Titles and previews only/)).toBeInTheDocument();
     expect(within(unsupported).queryByText("Cursor")).not.toBeInTheDocument(); // not installed -> hidden
   });
 
@@ -101,6 +107,32 @@ describe("SetupPage", () => {
     expect(importLocalSessions).toHaveBeenCalledWith(expect.anything(), "claude-code");
     expect(await within(picker).findByText(/Claude Code: 26 new/)).toBeInTheDocument();
     expect(onImported).toHaveBeenCalled();
+  });
+
+  it("asks before running a setup command, and runs nothing on cancel", async () => {
+    runSetupStep.mockClear();
+    renderSetup();
+    const signIn = await screen.findByRole("region", { name: "Installed, needs sign-in" });
+    await userEvent.click(within(signIn).getByRole("button", { name: "Run: claude auth login" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Run this command?" });
+    expect(within(dialog).getByText("claude auth login")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(runSetupStep).not.toHaveBeenCalled();
+
+    await userEvent.click(within(signIn).getByRole("button", { name: "Run: claude auth login" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Run/ }));
+    // only ids cross to the host; the host picks the command from its allow-list
+    expect(runSetupStep).toHaveBeenCalledWith("claude-code", "signIn");
+    expect(await within(signIn).findByText(/new terminal window/)).toBeInTheDocument();
+  });
+
+  it("has no run button for apps without a runnable step", async () => {
+    renderSetup();
+    const missing = await screen.findByRole("region", { name: "Not installed" });
+    // Ollama's installer is a download, so only its model pull is runnable
+    expect(within(missing).queryByRole("button", { name: /Run: .*ollama.com/ })).not.toBeInTheDocument();
+    expect(within(missing).getByRole("button", { name: "Run: ollama pull llama3.2" })).toBeInTheDocument();
   });
 
   it("only accepts local endpoints", async () => {

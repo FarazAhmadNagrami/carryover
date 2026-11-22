@@ -2,7 +2,9 @@ import type { Conversation, Message } from "../types";
 import { isRecord, mergeConsecutive, str, titleFrom, toIso, UNKNOWN_DATE } from "./util";
 
 /**
- * Parse one Codex CLI session file (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl).
+ * Parse one Codex conversation in rollout JSONL form: a CLI session file
+ * (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl) or a Codex app thread the host
+ * converted from its SQLite store (which adds a `thread_title` record).
  *
  * Records are `{ timestamp, type, payload }`. We keep `response_item` messages
  * from the user and assistant (input_text / output_text). Reasoning, tool calls,
@@ -13,6 +15,7 @@ export function parseCodexSession(jsonl: string, fallbackId: string): Conversati
   let cwd: string | undefined;
   let model: string | undefined;
   let started: string | undefined;
+  let threadTitle: string | undefined;
   let first: string | undefined;
   let last: string | undefined;
   const messages: Message[] = [];
@@ -32,6 +35,10 @@ export function parseCodexSession(jsonl: string, fallbackId: string): Conversati
       sessionId ??= str(p.id) ?? str(p.session_id);
       cwd ??= str(p.cwd);
       started ??= str(p.timestamp) ?? str(rec.timestamp);
+      continue;
+    }
+    if (rec.type === "thread_title") {
+      threadTitle ??= str(p.title)?.trim() || undefined;
       continue;
     }
     if (rec.type === "turn_context") {
@@ -58,7 +65,7 @@ export function parseCodexSession(jsonl: string, fallbackId: string): Conversati
   return {
     source: "codex",
     externalId: sessionId ?? fallbackId,
-    title: titleFrom(firstUser.content),
+    title: titleFrom(threadTitle ?? firstUser.content),
     project: cwd,
     model,
     createdAt: toIso(started) ?? toIso(first) ?? UNKNOWN_DATE,
@@ -78,7 +85,13 @@ function extractText(content: unknown): string {
 }
 
 /** Context blocks Codex injects into the user turn. */
-const HARNESS_TAGS = ["<environment_context", "<user_instructions", "<turn_aborted", "<user_shell_command", "<permissions"];
+const HARNESS_TAGS = [
+  "<environment_context",
+  "<user_instructions",
+  "<turn_aborted",
+  "<user_shell_command",
+  "<permissions",
+];
 function isHarnessText(text: string): boolean {
   const t = text.trimStart();
   return HARNESS_TAGS.some((tag) => t.startsWith(tag)) || t.startsWith("# AGENTS.md instructions");

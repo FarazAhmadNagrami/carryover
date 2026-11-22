@@ -4,7 +4,7 @@
 
 Carryover is a local-first desktop app that:
 
-- brings your **Claude**, **ChatGPT**, **Claude Code** and **Codex** history together in one visual memory graph,
+- brings your **Claude**, **ChatGPT**, **Claude Code**, **Codex** and **Antigravity** history together in one visual memory graph,
 - sends **one prompt to several models side by side**,
 - uses a **judge model** to compare the answers fairly (anonymized, run twice with the order swapped),
 - lets you **select any line of an answer and get it explained**.
@@ -17,11 +17,11 @@ It doesn't need paid API keys. Carryover uses the CLIs you already have (`claude
 
 | | |
 |---|---|
-| **First-run setup** | A one-time privacy notice, then every AI app on your computer grouped as ready, needs sign-in, not installed, or found but not supported yet, with copy-able install and sign-in commands. |
+| **First-run setup** | A one-time privacy notice, then every AI app on your computer grouped as ready, needs sign-in, not installed, or found but not supported yet, with copy and run buttons for install and sign-in commands (asks first, opens a visible terminal). |
 | **Model detection** | Claude (Claude Code CLI), ChatGPT (Codex CLI), Gemini CLI, Ollama models and your own local endpoints. Missing tools are greyed out ("Not set up on your system"). |
 | **Side-by-side compare** | Parallel runs, streaming output, per-model stop, timings. |
 | **Judge** | Pick any available model as judge. Answers are shown as *Model A / Model B*, judged twice with the order swapped. A verdict is shown only when both passes agree. Scores and one-line reasons for accuracy, reasoning, completeness and clarity. |
-| **Import** | Choose which apps to import: Claude Code and Codex sessions read from disk (incremental), plus official Claude and ChatGPT data exports (drop the `.zip`). |
+| **Import** | Choose which apps to import: Claude Code sessions, Codex chats (CLI, IDE and desktop app) and Antigravity summaries are read from disk (incremental); Claude and ChatGPT come from their official data exports (drop the `.zip`). |
 | **Memory graph** | Session view (with project trails) and tool view, showing only apps you imported. Claude = orange, ChatGPT = green, Claude Code = blue, Codex = violet. Click a node to read the chat. |
 | **Explain this line** | Select text in an answer, click **Explain**; the quote and its explanation appear below. |
 

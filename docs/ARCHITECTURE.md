@@ -23,7 +23,9 @@ side by side, and lets a judge model compare the answers.
 │ openai_compat.rs – user-added local servers (loopback only, SSE streaming)     │
 │ runner.rs    – spawn, stream stdout, timeout, cancel                          │
 │ ollama.rs    – local generation over HTTP (127.0.0.1)                          │
-│ sessions.rs  – Claude Code + Codex session folders (path-checked, slimmed)     │
+│ sessions.rs  – local agent session folders (path-checked, slimmed)             │
+│ stores.rs    – read-only SQLite stores: Codex app threads, Antigravity summaries│
+│ setup.rs     – allow-listed install/sign-in commands, opened in a terminal     │
 │ db.rs        – SQLite + migrations                                             │
 └────────────────────────────────────────────────────────────────────────────────┘
           %APPDATA%\dev.carryover.app\carryover.db (one local file)

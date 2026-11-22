@@ -10,6 +10,8 @@ mod openai_compat;
 mod providers;
 mod runner;
 mod sessions;
+mod setup;
+mod stores;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -48,6 +50,7 @@ pub fn run() {
             commands::set_setting,
             commands::save_endpoints,
             commands::list_endpoints,
+            commands::run_setup_step,
             commands::save_conversations,
             commands::list_conversations,
             commands::get_messages,

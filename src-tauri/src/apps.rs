@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::sessions::{SessionSource, count_sessions};
+use crate::sessions::{SessionSource, list_all};
 
 /// Mirrors `DetectedApp` in core/apps/catalog.ts.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -85,10 +85,8 @@ fn probes(id: &str, d: &Dirs) -> Vec<Probe> {
             Some(Probe::Path(d.home.join(".codex"))),
             packages("OpenAI.Codex_"),
         ]),
-        "gemini-cli" => v.extend([
-            Some(Probe::Program("gemini")),
-            Some(Probe::Path(d.home.join(".gemini"))),
-        ]),
+        // Not ~/.gemini: Antigravity creates that folder too.
+        "gemini-cli" => v.push(Some(Probe::Program("gemini"))),
         "claude-app" => v.extend([
             local("AnthropicClaude"),
             packages("Claude_"),
@@ -106,7 +104,11 @@ fn probes(id: &str, d: &Dirs) -> Vec<Probe> {
             local("Programs/Ollama"),
             Some(mac("Ollama.app")),
         ]),
-        "antigravity" => v.extend([local("Programs/Antigravity"), Some(mac("Antigravity.app"))]),
+        "antigravity" => v.extend([
+            local("Programs/Antigravity"),
+            Some(Probe::Path(d.home.join(".gemini/antigravity"))),
+            Some(mac("Antigravity.app")),
+        ]),
         "kimi-code" => v.extend([local("Programs/Kimi Code"), Some(mac("Kimi Code.app"))]),
         "cursor" => v.extend([
             Some(Probe::Program("cursor")),
@@ -134,15 +136,11 @@ pub fn detect_apps(d: &Dirs) -> Vec<DetectedApp> {
     APP_IDS
         .iter()
         .map(|&id| {
+            let count = |src| list_all(src, &d.home).map(|f| f.len()).unwrap_or(0);
             let sessions = match id {
-                "claude-code" => Some(count_sessions(
-                    SessionSource::ClaudeCode,
-                    &SessionSource::ClaudeCode.root(&d.home),
-                )),
-                "codex" => Some(count_sessions(
-                    SessionSource::Codex,
-                    &SessionSource::Codex.root(&d.home),
-                )),
+                "claude-code" => Some(count(SessionSource::ClaudeCode)),
+                "codex" => Some(count(SessionSource::Codex)),
+                "antigravity" => Some(count(SessionSource::Antigravity)),
                 _ => None,
             };
             DetectedApp {
