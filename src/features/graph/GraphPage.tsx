@@ -1,7 +1,6 @@
 import "@xyflow/react/dist/style.css";
 import {
   Background,
-  Controls,
   Handle,
   MiniMap,
   Position,
@@ -22,6 +21,7 @@ import { HandoffDialog } from "../handoff/HandoffDialog";
 import { SearchBox } from "./SearchBox";
 import { TimelineSlider } from "./TimelineSlider";
 import { TopicBuilder } from "./TopicBuilder";
+import { ZoomBar } from "./ZoomBar";
 import { useTopicSets } from "./useTopicSets";
 
 type FlowNode = Node<{ g: GraphNode }>;
@@ -256,17 +256,18 @@ export function GraphPage({ refreshKey, onGoImport, providers, onHandoff }: Grap
             fitView
             minZoom={0.05}
             maxZoom={2.5}
-            // Two-finger scroll (touchpad) or the mouse wheel zooms; pinch zooms too
-            // where the webview forwards it; click-drag pans. The user's touchpad
-            // only delivers two-finger scroll inside the desktop window, so that
-            // must zoom.
-            zoomOnScroll
+            // Touchpad: two-finger swipe pans, pinch zooms (it arrives as ctrl+wheel;
+            // the window enables pinch and zoomGuard stops it zooming the whole UI).
+            // Mouse: Ctrl+wheel zooms, drag pans. ZoomBar adds buttons, a slider
+            // and Ctrl +/-/0 for anyone whose gestures don't arrive.
+            panOnScroll
+            zoomOnScroll={false}
             zoomOnPinch
             panOnDrag
             zoomOnDoubleClick
           >
             <Background gap={24} />
-            <Controls showInteractive={false} />
+            <ZoomBar />
             <MiniMap pannable zoomable nodeColor={(n) => (n.data as { g: GraphNode }).g.color} />
           </ReactFlow>
         )}
