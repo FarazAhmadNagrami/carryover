@@ -1,3 +1,4 @@
+import { UpdateBanner } from "@/features/update/UpdateBanner";
 import { Brain, LayoutGrid, Network, Scale, Trophy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Spinner } from "@/components/ui";
@@ -95,6 +96,7 @@ export default function App() {
           {toast ?? (isDemo() ? "Browser preview with sample data" : "All data stays on this computer.")}
         </span>
       </header>
+      <UpdateBanner />
       {error && <p className="bg-red-500/10 px-6 py-2 text-sm text-destructive">Model detection failed: {error}</p>}
       <main className="min-h-0 flex-1 overflow-auto">
         {tab === "compare" && (

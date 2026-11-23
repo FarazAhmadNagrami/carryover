@@ -30,10 +30,21 @@ jobs:
           mkdir -p src-tauri/target/universal-apple-darwin/release
           cp src-tauri/binaries/carryover-mcp-universal-apple-darwin src-tauri/target/universal-apple-darwin/release/carryover-mcp
       # beforeBuildCommand would rebuild the sidecar for the host only.
-      - run: pnpm tauri build --target universal-apple-darwin --bundles dmg --config '{"build":{"beforeBuildCommand":"pnpm build"}}'
-      - run: cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg Carryover-macOS-universal.dmg
+      # The updater files (.app.tar.gz + .sig) are signed with the update key.
+      - run: pnpm tauri build --target universal-apple-darwin --bundles app,dmg --config '{"build":{"beforeBuildCommand":"pnpm build"}}'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+      - run: |
+          B=src-tauri/target/universal-apple-darwin/release/bundle
+          cp $B/dmg/*.dmg Carryover-macOS-universal.dmg
+          cp $B/macos/*.app.tar.gz Carryover-macOS-universal.app.tar.gz
+          cp $B/macos/*.app.tar.gz.sig Carryover-macOS-universal.app.tar.gz.sig
       - uses: actions/upload-artifact@v4
         with:
           name: carryover-macos
-          path: Carryover-macOS-universal.dmg
+          path: |
+            Carryover-macOS-universal.dmg
+            Carryover-macOS-universal.app.tar.gz
+            Carryover-macOS-universal.app.tar.gz.sig
           retention-days: 7

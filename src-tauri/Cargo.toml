@@ -1,6 +1,6 @@
 [package]
 name = "carryover"
-version = "0.1.1"
+version = "0.1.2"
 description = "Local-first cross-AI memory and comparison app"
 authors = ["Carryover"]
 edition = "2024"
@@ -33,6 +33,8 @@ notify = "8"
 argon2 = "0.6.0"
 chacha20poly1305 = "0.11.0"
 getrandom = "0.3"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
