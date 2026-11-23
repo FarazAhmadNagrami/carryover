@@ -21,6 +21,7 @@ const fact = (id: number, text: string, status: Fact["status"], extra: Partial<F
 
 let facts: Fact[] = [];
 let consent: string[] | null = null;
+let userText = "mail me at a@b.io, I use Rust";
 const calls = {
   runPrompt: vi.fn(async (_id: string, prompt: string): Promise<string> => {
     if (prompt.includes("Find pairs that contradict"))
@@ -52,7 +53,7 @@ vi.mock("@/lib/api", () => ({
         source: "codex",
         title: "Rust CLI",
         updatedAt: "2026-11-20T00:00:00Z",
-        userText: "mail me at a@b.io, I use Rust",
+        userText,
       },
     ],
     runPrompt: (id: string, p: string) => calls.runPrompt(id, p),
@@ -82,6 +83,7 @@ const providers = buildProviderList([{ id: "codex-cli", kind: "codex-cli", statu
 beforeEach(() => {
   facts = [];
   consent = null;
+  userText = "mail me at a@b.io, I use Rust";
   Object.values(calls).forEach((m) => m.mockClear());
 });
 
@@ -106,6 +108,22 @@ describe("Memory tab", () => {
     expect(sent).not.toContain("a@b.io");
     expect(calls.setSetting).toHaveBeenCalledWith("memoryConsent", ["codex-cli"]);
     expect(calls.markMemoryProcessed).toHaveBeenCalledWith([1]);
+  });
+
+  it("offers Quick or Full for long chats, and Full reads everything in more requests", async () => {
+    consent = ["codex-cli"];
+    userText = Array.from({ length: 80 }, (_, i) => `note ${i}: ${"detail ".repeat(15)}`).join("\u001e"); // host separates messages
+    render(<MemoryPage providers={providers} />);
+    const card = screen.getByLabelText("Update memory");
+    const quick = await within(card).findByRole("radio", { name: /Quick/ });
+    expect(quick).toBeChecked();
+    expect(within(card).getByText(/Facts from later in long chats can be missed/)).toBeInTheDocument();
+    await userEvent.click(within(card).getByRole("radio", { name: /Full \(best\)/ }));
+    await userEvent.click(within(card).getByRole("button", { name: /Update memory/ }));
+    await waitFor(() => expect(calls.markMemoryProcessed).toHaveBeenCalledWith([1]));
+    const sent = calls.runPrompt.mock.calls.map((c) => c[1]).join("\n");
+    expect(sent).toContain("note 79:");
+    expect(sent).toMatch(/Rust CLI \(part \d+ of \d+\)/);
   });
 
   it("lets the user keep or reject what was learned", async () => {

@@ -146,7 +146,8 @@ const tauriApi = {
   listVerdicts: () => invoke<VerdictRecord[]>("list_verdicts"),
 
   /** Title + the user's own messages (max 1,500 chars, cut by the host) per chat. */
-  memoryInputs: (onlyNew: boolean) => invoke<MemoryInput[]>("memory_inputs", { onlyNew }),
+  /** With `full`, each chat's user text comes whole (up to the host's limit) instead of its first 1,500 characters. */
+  memoryInputs: (onlyNew: boolean, full = false) => invoke<MemoryInput[]>("memory_inputs", { onlyNew, full }),
   markMemoryProcessed: (conversationIds: number[]) => invoke<void>("mark_memory_processed", { conversationIds }),
   saveFacts: (facts: NewFact[]) => invoke<number[]>("save_facts", { facts }),
   listFacts: () => invoke<Fact[]>("list_facts"),

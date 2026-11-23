@@ -266,12 +266,16 @@ export const demoApi: Api = {
     ];
   },
   memoryInputs: async () =>
-    conversations.slice(0, 12).map((c) => ({
+    conversations.slice(0, 12).map((c, i) => ({
       conversationId: c.id,
       source: c.source,
       title: c.title,
       updatedAt: c.updatedAt,
-      userText: `My question about ${c.title}. Contact me at demo@example.com`,
+      // Some sample chats are long, so the preview shows the Quick / Full choice.
+      userText: `My question about ${c.title}. Contact me at demo@example.com${
+        i % 3 === 0 ? `
+${`More detail about ${c.title.toLowerCase()} and what I tried next. `.repeat(60)}` : ""
+      }`,
     })),
   markMemoryProcessed: async () => {},
   saveFacts: async (next) => {

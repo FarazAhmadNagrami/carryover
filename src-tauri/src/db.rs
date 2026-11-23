@@ -196,6 +196,8 @@ const MIGRATIONS: &[&str] = &[
 
 /// Characters of a chat's user messages a memory model may see (see core/memory).
 pub const MEMORY_CHARS: i64 = 1500;
+/// Upper bound per chat for a full read (the UI splits it into parts).
+pub const MEMORY_FULL_CHARS: i64 = 400_000;
 
 /// Characters of the first user message a topic model may see (see core/topics).
 pub const TOPIC_SNIPPET_CHARS: i64 = 200;
@@ -877,12 +879,13 @@ impl Db {
     }
 
     /// Per chat: title and the USER's messages joined and cut to MEMORY_CHARS
-    /// characters (assistant text never included). With `only_new`, chats
-    /// already processed at their current version are skipped.
-    pub fn memory_inputs(&self, only_new: bool) -> AppResult<Vec<MemoryInput>> {
+    /// characters, or MEMORY_FULL_CHARS with `full` (assistant text never
+    /// included). With `only_new`, chats already processed at their current
+    /// version are skipped.
+    pub fn memory_inputs(&self, only_new: bool, full: bool) -> AppResult<Vec<MemoryInput>> {
         let mut stmt = self.conn.prepare(
             "SELECT c.id, c.source, c.title, c.updated_at,
-                    COALESCE((SELECT substr(group_concat(content, char(10)), 1, ?1)
+                    COALESCE((SELECT substr(group_concat(content, ?3), 1, ?1)
                               FROM (SELECT content FROM messages m
                                     WHERE m.conversation_id = c.id AND m.role = 'user' ORDER BY m.idx)), '')
              FROM conversations c
@@ -890,7 +893,15 @@ impl Db {
              WHERE NOT ?2 OR p.updated_at IS NULL OR p.updated_at <> c.updated_at
              ORDER BY c.updated_at DESC",
         )?;
-        let rows = stmt.query_map(params![MEMORY_CHARS, only_new], |r| {
+        let limit = if full {
+            MEMORY_FULL_CHARS
+        } else {
+            MEMORY_CHARS
+        };
+        // A full read keeps message boundaries (ASCII record separator) so the
+        // UI can shorten long pasted messages one by one.
+        let sep = if full { "\u{1e}" } else { "\n" };
+        let rows = stmt.query_map(params![limit, only_new, sep], |r| {
             Ok(MemoryInput {
                 conversation_id: r.get(0)?,
                 source: r.get(1)?,
@@ -1339,19 +1350,29 @@ mod tests {
         db.upsert_conversations(&[a.clone()]).unwrap();
         let id = db.list_conversations().unwrap()[0].id;
 
-        let inputs = db.memory_inputs(true).unwrap();
+        let inputs = db.memory_inputs(true, false).unwrap();
         assert_eq!(inputs.len(), 1);
         assert!(inputs[0].user_text.starts_with("I prefer Rust\n"));
         assert_eq!(inputs[0].user_text.chars().count(), 1500);
         assert!(!inputs[0].user_text.contains("ASSISTANT"));
+        let full = db.memory_inputs(true, true).unwrap();
+        assert_eq!(
+            full[0].user_text.chars().count(),
+            "I prefer Rust
+"
+            .len()
+                + 3000,
+            "a full read keeps all user text"
+        );
+        assert!(!full[0].user_text.contains("ASSISTANT"));
 
         db.mark_memory_processed(&[id]).unwrap();
         assert!(
-            db.memory_inputs(true).unwrap().is_empty(),
+            db.memory_inputs(true, false).unwrap().is_empty(),
             "processed chats are skipped"
         );
         assert_eq!(
-            db.memory_inputs(false).unwrap().len(),
+            db.memory_inputs(false, false).unwrap().len(),
             1,
             "unless asked for all"
         );
@@ -1364,7 +1385,7 @@ mod tests {
         });
         db.upsert_conversations(&[a]).unwrap();
         assert_eq!(
-            db.memory_inputs(true).unwrap().len(),
+            db.memory_inputs(true, false).unwrap().len(),
             1,
             "a chat that changed is read again"
         );

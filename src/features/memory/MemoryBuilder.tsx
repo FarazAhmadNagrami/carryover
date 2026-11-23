@@ -1,18 +1,21 @@
 import { AlertTriangle, Brain } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { estimateTime } from "@core/handoff/handoff";
 import {
   extractFacts,
+  MANY_MEMORY_REQUESTS,
   MEMORY_CHARS,
-  memoryBatchCount,
+  memoryPlan,
   prepareInputs,
   type Fact,
   type MemoryInput,
+  type ReadMode,
 } from "@core/memory/memory";
 import { isAvailable } from "@core/providers/registry";
 import type { ProviderInfo } from "@core/types";
 import { Button, Card, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
-import { errorMessage } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { LocalityBadge } from "../providers/ProviderPicker";
 
 interface Props {
@@ -28,7 +31,9 @@ export function MemoryBuilder({ providers, known, onDone }: Props) {
     [providers],
   );
   const [choice, setChoice] = useState(ready[0]?.id ?? "");
-  const [pending, setPending] = useState<{ inputs: MemoryInput[]; redactions: number } | null>(null);
+  /** Each new or changed chat with all of the user's own text (up to the host's limit). */
+  const [raw, setRaw] = useState<MemoryInput[] | null>(null);
+  const [mode, setMode] = useState<ReadMode>("quick");
   const [consented, setConsented] = useState<string[]>([]);
   const [confirm, setConfirm] = useState(false);
   const [progress, setProgress] = useState<[number, number] | null>(null);
@@ -41,10 +46,7 @@ export function MemoryBuilder({ providers, known, onDone }: Props) {
       (c) => setConsented(c ?? []),
       () => {},
     );
-    api.memoryInputs(true).then(
-      (raw) => setPending(prepareInputs(raw)),
-      (e) => setError(errorMessage(e)),
-    );
+    api.memoryInputs(true, true).then(setRaw, (e) => setError(errorMessage(e)));
   }, []);
   useEffect(() => {
     if (!ready.some((p) => p.id === choice)) setChoice(ready[0]?.id ?? "");
@@ -52,8 +54,13 @@ export function MemoryBuilder({ providers, known, onDone }: Props) {
 
   const provider = ready.find((p) => p.id === choice);
   const online = provider?.locality === "cloud";
+  const local = provider?.locality === "local";
   const needsConsent = online && !consented.includes(choice);
-  const count = pending?.inputs.length ?? 0;
+  const plan = useMemo(() => (raw ? memoryPlan(raw) : null), [raw]);
+  const pending = useMemo(() => (raw ? prepareInputs(raw, mode) : null), [raw, mode]);
+  const count = raw?.length ?? 0;
+  const requests = plan ? (mode === "quick" ? plan.quick.requests : plan.full.requests) : 0;
+  const offerChoice = !!plan && plan.quickCoverage < 100;
   const busy = progress !== null;
 
   const run = async () => {
@@ -69,7 +76,7 @@ export function MemoryBuilder({ providers, known, onDone }: Props) {
       }
       abort.current = new AbortController();
       const signal = abort.current.signal;
-      setProgress([0, memoryBatchCount(count)]);
+      setProgress([0, requests]);
       const facts = await extractFacts({
         providerId: provider.id,
         inputs: pending.inputs,
@@ -84,8 +91,8 @@ export function MemoryBuilder({ providers, known, onDone }: Props) {
         signal,
       });
       if (facts.length) await api.saveFacts(facts);
-      await api.markMemoryProcessed(pending.inputs.map((i) => i.conversationId));
-      setPending({ inputs: [], redactions: 0 });
+      await api.markMemoryProcessed([...new Set(pending.inputs.map((i) => i.conversationId))]);
+      setRaw([]);
       setMessage(facts.length ? `Found ${facts.length} new memories. Review them below.` : "Nothing new to remember.");
       onDone(facts.length);
     } catch (err) {
@@ -130,14 +137,77 @@ export function MemoryBuilder({ providers, known, onDone }: Props) {
             </select>
             {provider && <LocalityBadge provider={provider} />}
           </label>
+          {offerChoice && plan && (
+            <fieldset className="space-y-2" disabled={busy}>
+              <legend className="mb-2 text-sm text-muted-foreground">
+                Some chats are long. How much of your own messages should the model read?
+              </legend>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {(
+                  [
+                    [
+                      "quick",
+                      "Quick",
+                      `Reads the first ${MEMORY_CHARS.toLocaleString()} characters of your messages in each chat.`,
+                      plan.quick.requests,
+                      `Covers about ${plan.quickCoverage}% of what you wrote. Facts from later in long chats can be missed.`,
+                    ],
+                    [
+                      "full",
+                      "Full (best)",
+                      "Reads everything you wrote, in parts, so nothing is missed.",
+                      plan.full.requests,
+                      `${plan.full.chars.toLocaleString()} characters in total. ${
+                        plan.full.requests > plan.quick.requests ? "Takes longer." : "Same number of requests, longer ones."
+                      }`,
+                    ],
+                  ] as const
+                ).map(([id, title, body, reqs, note]) => (
+                  <label
+                    key={id}
+                    className={cn(
+                      "flex cursor-pointer gap-3 rounded-md border p-3 text-sm",
+                      mode === id ? "border-primary bg-accent" : "border-border",
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="memory-read"
+                      className="mt-1"
+                      checked={mode === id}
+                      onChange={() => setMode(id)}
+                    />
+                    <span className="space-y-1">
+                      <span className="block font-medium">{title}</span>
+                      <span className="block text-muted-foreground">{body}</span>
+                      <span className="block">
+                        {reqs} request{reqs === 1 ? "" : "s"} · {estimateTime(reqs, local)}
+                      </span>
+                      <span className="block text-xs text-muted-foreground">{note}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
+          {mode === "full" && online && plan && plan.full.requests > MANY_MEMORY_REQUESTS && (
+            <p className="rounded-md border border-border bg-accent/40 p-3 text-sm">
+              That&apos;s {plan.full.requests} requests, which can take {estimateTime(plan.full.requests, false)} on an
+              online model and uses your plan&apos;s quota. A free local model (Ollama) avoids that, or start with Quick and
+              run Full later.
+            </p>
+          )}
           {online && count > 0 && (
             <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
               <p className="flex gap-2">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                 <span>
-                  For each of {count} chats, the title and <b>your own messages</b> (up to{" "}
-                  {MEMORY_CHARS.toLocaleString()} characters; the AI&apos;s replies are never sent) go to{" "}
-                  <b>{provider?.vendor}</b> in {memoryBatchCount(count)} requests. The privacy filter already removed{" "}
+                  For each of {count} chats, the title and <b>your own messages</b> (
+                  {mode === "quick"
+                    ? `up to ${MEMORY_CHARS.toLocaleString()} characters`
+                    : `all of them, ${plan?.full.chars.toLocaleString()} characters in parts`}
+                  ; the AI&apos;s replies are never sent) go to <b>{provider?.vendor}</b> in {requests} request
+                  {requests === 1 ? "" : "s"}. The privacy filter already removed{" "}
                   <b>{pending?.redactions ?? 0}</b> emails, phone numbers, keys and similar items.
                 </span>
               </p>

@@ -1,8 +1,8 @@
 [package]
 name = "carryover"
-version = "0.1.0"
+version = "0.1.1"
 description = "Local-first cross-AI memory and comparison app"
-authors = ["FarazAhmadNagrami"]
+authors = ["Carryover"]
 edition = "2024"
 default-run = "carryover"
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Carryover",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "dev.carryover.app",
   "build": {
     "beforeDevCommand": "node scripts/build-mcp.mjs && pnpm dev",
@@ -40,7 +40,7 @@
     "externalBin": [
       "binaries/carryover-mcp"
     ],
-    "publisher": "FarazAhmadNagrami",
+    "publisher": "Carryover",
     "shortDescription": "Your AI chats from every app, in one private memory graph",
     "category": "Productivity",
     "windows": {

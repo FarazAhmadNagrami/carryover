@@ -288,8 +288,12 @@ pub fn forget_conversation(state: State<'_, AppState>, conversation_id: i64) -> 
 }
 
 #[tauri::command]
-pub fn memory_inputs(state: State<'_, AppState>, only_new: bool) -> AppResult<Vec<MemoryInput>> {
-    state.db().memory_inputs(only_new)
+pub fn memory_inputs(
+    state: State<'_, AppState>,
+    only_new: bool,
+    full: Option<bool>,
+) -> AppResult<Vec<MemoryInput>> {
+    state.db().memory_inputs(only_new, full.unwrap_or(false))
 }
 
 #[tauri::command]

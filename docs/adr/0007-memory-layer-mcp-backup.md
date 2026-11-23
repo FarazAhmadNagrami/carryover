@@ -12,8 +12,13 @@ can be reviewed and shared, instead of raw chats.
 
 ### Facts, extracted by a model the user picks
 * Per chat the model sees the title and **only the user's own messages**
-  (never the assistants' replies), cut to 1,500 characters in SQL, then run
-  through the local privacy filter. Chats are referred to by short keys. Online
+  (never the assistants' replies), run through the local privacy filter.
+  **Quick** reads the first 1,500 characters per chat. **Full** reads all of it
+  (up to 400,000 characters per chat from SQL, messages kept apart): long pasted
+  messages keep their first 900 and last 300 characters, and the text is split
+  into 1,500-character parts sent ten per request like quick inputs. The UI shows
+  both request counts, time estimates and how much Quick covers, and warns above
+  25 requests on an online model. Chats are referred to by short keys. Online
   models show exactly this plus the request count, and ask once per model
   (`settings.memoryConsent`).
 * Ten chats per request. The prompt lists already-known facts to avoid

@@ -14,6 +14,29 @@ import type { Source } from "../types";
  */
 export const MEMORY_CHARS = 1500;
 export const MEMORY_BATCH = 10;
+/** Quick reads the start of each chat; full reads all of it in MEMORY_CHARS parts. */
+export type ReadMode = "quick" | "full";
+/** In a full read the host separates messages with this character. */
+export const MESSAGE_SEP = "\u001e";
+/** Longer messages (pasted code, logs) keep their start and end in a full read. */
+export const FULL_MESSAGE_CHARS = 1200;
+/** Above this many requests a full read on an online model takes a long time. */
+export const MANY_MEMORY_REQUESTS = 25;
+
+function shorten(message: string): string {
+  const m = message.trim();
+  if (m.length <= FULL_MESSAGE_CHARS) return m;
+  const head = Math.round(FULL_MESSAGE_CHARS * 0.75);
+  const tail = FULL_MESSAGE_CHARS - head;
+  const omitted = (m.length - head - tail).toLocaleString("en");
+  return `${m.slice(0, head)}\n[… ${omitted} characters of pasted text omitted …]\n${m.slice(-tail)}`;
+}
+
+/** The user's text as it will be read: messages joined, long pastes shortened in a full read. */
+function userTextFor(text: string, mode: ReadMode): string {
+  const messages = text.split(MESSAGE_SEP);
+  return (mode === "full" ? messages.map(shorten) : messages.map((m) => m.trim())).filter(Boolean).join("\n");
+}
 const MAX_FACTS_PER_BATCH = 8;
 
 export const FACT_CATEGORIES = ["preference", "project", "tool", "skill", "goal", "decision", "personal"] as const;
@@ -46,16 +69,68 @@ export interface MemoryInput {
   userText: string;
 }
 
-/** Apply the privacy filter to what will be sent; report how much was removed. */
-export function prepareInputs(inputs: MemoryInput[]): { inputs: MemoryInput[]; redactions: number } {
+/** Splits text into parts of at most `size` characters, preferring line, then word, breaks. */
+export function splitText(text: string, size = MEMORY_CHARS): string[] {
+  const parts: string[] = [];
+  let rest = text.trim();
+  while (rest.length > size) {
+    const window = rest.slice(0, size);
+    let cut = window.lastIndexOf("\n");
+    if (cut < size * 0.5) cut = window.lastIndexOf(" ");
+    if (cut < size * 0.5) cut = size;
+    parts.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) parts.push(rest);
+  return parts;
+}
+
+/** One entry per part that will be sent: a quick read is one part per chat. */
+function parts(inputs: MemoryInput[], mode: ReadMode): MemoryInput[] {
+  if (mode === "quick")
+    return inputs.map((i) => ({ ...i, userText: userTextFor(i.userText, "quick").slice(0, MEMORY_CHARS) }));
+  return inputs.flatMap((i) => {
+    const ps = splitText(userTextFor(i.userText, "full"));
+    return ps.map((userText, k) => ({ ...i, title: ps.length > 1 ? `${i.title} (part ${k + 1} of ${ps.length})` : i.title, userText }));
+  });
+}
+
+/**
+ * Apply the privacy filter to what will be sent; report how much was removed.
+ * Inputs carry the chat's full user text (up to the host's limit); `mode`
+ * decides how much of it is read.
+ */
+export function prepareInputs(inputs: MemoryInput[], mode: ReadMode = "quick"): { inputs: MemoryInput[]; redactions: number } {
   let redactions = 0;
-  const out = inputs.map((i) => {
+  const out = parts(inputs, mode).map((i) => {
     const t = redact(i.title);
-    const u = redact(i.userText.slice(0, MEMORY_CHARS));
+    const u = redact(i.userText);
     redactions += totalRedactions(t) + totalRedactions(u);
     return { ...i, title: t.text, userText: u.text };
   });
   return { inputs: out, redactions };
+}
+
+export interface MemoryPlan {
+  chats: number;
+  quick: { requests: number; chars: number };
+  full: { requests: number; chars: number };
+  /** Share of the user's own text a quick read covers, 0..100. */
+  quickCoverage: number;
+}
+
+/** What each read mode costs, so the user can choose. */
+export function memoryPlan(inputs: MemoryInput[]): MemoryPlan {
+  const quick = parts(inputs, "quick");
+  const full = parts(inputs, "full");
+  const sum = (xs: MemoryInput[]) => xs.reduce((n, x) => n + x.userText.length, 0);
+  const fullChars = sum(full);
+  return {
+    chats: inputs.length,
+    quick: { requests: memoryBatchCount(quick.length), chars: sum(quick) },
+    full: { requests: memoryBatchCount(full.length), chars: fullChars },
+    quickCoverage: fullChars ? Math.min(100, Math.round((sum(quick) / fullChars) * 100)) : 100,
+  };
 }
 
 export function buildFactsPrompt(
@@ -201,7 +276,7 @@ export async function extractFacts({
       const support = f.chats.map((k) => batch[Number(k.slice(1)) - 1]!);
       if (known.some((k) => sameFact(k.text, f.text))) continue;
       const dup = found.find((x) => sameFact(x.text, f.text));
-      const ids = support.map((s) => s.conversationId);
+      const ids = [...new Set(support.map((s) => s.conversationId))];
       const learnedAt = support
         .map((s) => s.updatedAt)
         .sort()
